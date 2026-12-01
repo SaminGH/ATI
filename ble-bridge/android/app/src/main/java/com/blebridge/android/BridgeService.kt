@@ -36,7 +36,10 @@ import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 import com.blebridge.android.ble.BleBridgeGattEngine
 import com.blebridge.android.ble.BleGattBridgeServer
+import com.blebridge.android.call.CallStateMonitor
 import com.blebridge.android.crypto.LinkKeyManager
+import com.blebridge.android.shell.ShellAudioBridge
+import com.blebridge.android.shell.ShellBinderProvider
 import com.blebridge.android.sms.SmsBridgeManager
 import com.blebridge.android.ui.MainActivity
 import org.json.JSONArray
@@ -645,6 +648,7 @@ class BridgeService : Service() {
 
     @Volatile
     private var audioDelegate: AudioBridgeDelegate? = null
+    private var shellAttachListener: ((com.blebridge.android.shell.IShellAudioBridge?) -> Unit)? = null
 
     @Volatile
     private var lastBatteryLevel: Int = -1
@@ -783,6 +787,7 @@ class BridgeService : Service() {
         initSyncEngines()
         initGattAndRouter()
         initSmsBridge()
+        initCallAndAudioBridges()
         registerSystemListeners()
 
         gattServer.start()
@@ -824,6 +829,8 @@ class BridgeService : Service() {
         }
         callDelegate?.onServiceDestroy()
         audioDelegate?.close()
+        shellAttachListener?.let { ShellBinderProvider.removeAttachListener(it) }
+        shellAttachListener = null
 
         if (::syncHandler.isInitialized) {
             syncHandler.removeCallbacksAndMessages(null)
@@ -855,6 +862,8 @@ class BridgeService : Service() {
         if (!::gattServer.isInitialized) return false
         return gattServer.engine.sendAudioPayload(plaintext, batchCount)
     }
+
+    fun isCallActive(): Boolean = callActive
 
     fun setCallActive(active: Boolean) {
         callActive = active
@@ -1347,6 +1356,25 @@ class BridgeService : Service() {
             observerHandler = syncHandler,
         )
         smsBridgeManager.register()
+    }
+
+    private fun initCallAndAudioBridges() {
+        val shellAudio = ShellAudioBridge(this)
+        setAudioBridgeDelegate(shellAudio)
+        val callMonitor = CallStateMonitor(this) { active, _ ->
+            if (active) {
+                shellAudio.startCallAudio()
+            } else {
+                shellAudio.close()
+            }
+            notifyStatusChanged()
+        }
+        setCallBridgeDelegate(callMonitor)
+        val listener: (com.blebridge.android.shell.IShellAudioBridge?) -> Unit = {
+            notifyStatusChanged()
+        }
+        shellAttachListener = listener
+        ShellBinderProvider.addAttachListener(listener)
     }
 
     @SuppressLint("MissingPermission")
