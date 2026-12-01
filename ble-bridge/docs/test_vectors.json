@@ -1,0 +1,238 @@
+{
+  "meta": {
+    "protocol": "bridge-v1",
+    "curve": "secp256r1",
+    "cipher": "AES/GCM/NoPadding",
+    "tag_bits": 128,
+    "generated_by": "JDK 25.0.2"
+  },
+  "qr_and_pair": {
+    "android_static": {
+      "priv_d_hex": "9188c869c578cb0ffc9bd5a044ff3a3d5ffc62b05753d87b0a457a6091266c87",
+      "pub_x962_hex": "04a88d728b2918082d147dfd72d9980312a6e965b104110bf493c80f3144c7773d8d986d3358d8858b6a15b78234f70202432aeb279281cf604ea9033968a9aa5f",
+      "pub_b64url": "BKiNcospGAgtFH39ctmYAxKm6WWxBBEL9JPIDzFEx3c9jZhtM1jYhYtqFbeCNPcCAkMq6yeSgc9gTqkDOWipql8"
+    },
+    "iphone_static": {
+      "priv_d_hex": "0a2c6eb55122f826898e558fa5df7f84920e8d3a49ffded18c2eff13b1ce64de",
+      "pub_x962_hex": "0489e49dfe99e86ca734e77292bf30ce0738658272033f98f8fb4187452045420b0199ccd6e4fa2c92c431df831dcd4ac930a80d4679f6a9596ad4a3dc8bbc9035",
+      "pub_b64url": "BInknf6Z6GynNOdykr8wzgc4ZYJyAz-Y-PtBh0UgRUILAZnM1uT6LJLEMd-DHc1KyTCoDUZ59qlZatSj3Iu8kDU"
+    },
+    "qr_token_hex": "d0cf1cc60a22e91cc25026f4eba45c79",
+    "qr_token_b64url": "0M8cxgoi6RzCUCb066RceQ",
+    "qr_payload": "bridgepair:v1:BKiNcospGAgtFH39ctmYAxKm6WWxBBEL9JPIDzFEx3c9jZhtM1jYhYtqFbeCNPcCAkMq6yeSgc9gTqkDOWipql8:0M8cxgoi6RzCUCb066RceQ",
+    "pair_mac_hex": "fb1a52f362d03ba8b176c4e635fdf68c4c34e34669a940be3c42ec24fd3211f6",
+    "pair_mac_b64url": "-xpS82LQO6ixdsTmNf32jEw040ZpqUC-PELsJP0yEfY",
+    "pair_json": "{\"t\":\"pair\",\"pub\":\"BInknf6Z6GynNOdykr8wzgc4ZYJyAz-Y-PtBh0UgRUILAZnM1uT6LJLEMd-DHc1KyTCoDUZ59qlZatSj3Iu8kDU\",\"mac\":\"-xpS82LQO6ixdsTmNf32jEw040ZpqUC-PELsJP0yEfY\"}"
+  },
+  "hello_and_kdf": {
+    "iphone_eph": {
+      "priv_d_hex": "52d0348c348e208ab68a3fbe77df423eff7ab60ae739afde2384929b31045c26",
+      "pub_x962_hex": "046a18a2388f7b77d5409a31c4045e3ea5fa58ba4753825c54ff6644bbd9e43ab23529d1132e44620a8404d4be965e718a8cad5cbaaae366c58b218682058d2a2d",
+      "pub_b64url": "BGoYojiPe3fVQJoxxARePqX6WLpHU4JcVP9mRLvZ5DqyNSnREy5EYgqEBNS-ll5xioytXLqq42bFiyGGggWNKi0"
+    },
+    "android_eph": {
+      "priv_d_hex": "32c84d76c276dc4b84389c90d11f46a85f09213ab10c615fdcf7d852ccbee5b5",
+      "pub_x962_hex": "041a193450acfaf278af022b371f968f8346f8bf39df00fea2a21ce521c3cb67b2e1c5058dcdb803534538a575e87e5e44ef519a8dd431c5d8e1412e4d375a8d5e",
+      "pub_b64url": "BBoZNFCs-vJ4rwIrNx-Wj4NG-L853wD-oqIc5SHDy2ey4cUFjc24A1NFOKV16H5eRO9Rmo3UMcXY4UEuTTdajV4"
+    },
+    "nc_iphone_hex": "fb47947d7e9390272ac14b5bfdf4c177",
+    "nc_iphone_b64url": "-0eUfX6TkCcqwUtb_fTBdw",
+    "nc_android_hex": "269e287c97f8554e2dbbe8e9b902a1df",
+    "nc_android_b64url": "Jp4ofJf4VU4tu-jpuQKh3w",
+    "ecdh_static_hex": "aa03eab0daf7c06fd8584131020ccf33da86c07be804af6a432921f6a46fd499",
+    "ecdh_eph_hex": "ca298ac86e09c6b8f615e9f99d803e30e33bf1bf37e4127dd1e51bfba3ce8540",
+    "shared_secret_64B_hex": "aa03eab0daf7c06fd8584131020ccf33da86c07be804af6a432921f6a46fd499ca298ac86e09c6b8f615e9f99d803e30e33bf1bf37e4127dd1e51bfba3ce8540",
+    "salt_32B_hex": "fb47947d7e9390272ac14b5bfdf4c177269e287c97f8554e2dbbe8e9b902a1df",
+    "info_139B_hex": "6272696467652d7631046a18a2388f7b77d5409a31c4045e3ea5fa58ba4753825c54ff6644bbd9e43ab23529d1132e44620a8404d4be965e718a8cad5cbaaae366c58b218682058d2a2d041a193450acfaf278af022b371f968f8346f8bf39df00fea2a21ce521c3cb67b2e1c5058dcdb803534538a575e87e5e44ef519a8dd431c5d8e1412e4d375a8d5e",
+    "prk_32B_hex": "84976b780abed2f1b12087c9fee1938e3ac8221241ca8db7a25cab8294f2b899",
+    "iphoneToAndroidKey_32B_hex": "4b631ac9d96340cb9eb3a87972cb843d3da1514697e31f44a8e5123cb0a95cea",
+    "androidToIphoneKey_32B_hex": "c5c26273f41c81b7ce489e982f90b29b63bac3ac650439143d1ac69261d77a86",
+    "macKey_32B_hex": "f207901be1fdc4764d744db361527398142dd40ec17f06c6d688eaff237ab6da",
+    "hello_json": "{\"t\":\"hello\",\"e\":\"BGoYojiPe3fVQJoxxARePqX6WLpHU4JcVP9mRLvZ5DqyNSnREy5EYgqEBNS-ll5xioytXLqq42bFiyGGggWNKi0\",\"nc\":\"-0eUfX6TkCcqwUtb_fTBdw\"}",
+    "hello_ok_mac_hex": "e60266dff0ca58f3a661bdefad07eadcee4843ab7d8e85f40a34591ef6f97a8d",
+    "hello_ok_mac_b64url": "5gJm3_DKWPOmYb3vrQfq3O5IQ6t9joX0CjRZHvb5eo0",
+    "hello_ok_json": "{\"t\":\"hello_ok\",\"e\":\"BBoZNFCs-vJ4rwIrNx-Wj4NG-L853wD-oqIc5SHDy2ey4cUFjc24A1NFOKV16H5eRO9Rmo3UMcXY4UEuTTdajV4\",\"nc\":\"Jp4ofJf4VU4tu-jpuQKh3w\",\"mac\":\"5gJm3_DKWPOmYb3vrQfq3O5IQ6t9joX0CjRZHvb5eo0\"}"
+  },
+  "advertising_token": {
+    "domain": "blebridge-adv-v1",
+    "ecdh_static_hex": "aa03eab0daf7c06fd8584131020ccf33da86c07be804af6a432921f6a46fd499",
+    "adv_key_hex": "ea905d1da52f649a2e7163b18174e8e8bbf90e8a178bca5cdfb388c623873416",
+    "rand_2B_hex": "5ac3",
+    "tag_4B_hex": "f4ebb7f4",
+    "mfr_data_6B_hex": "5ac3f4ebb7f4"
+  },
+  "aes_gcm_channels": {
+    "ch1_ios_to_and_ctrl": {
+      "channel": 1,
+      "counter": 1,
+      "key_hex": "4b631ac9d96340cb9eb3a87972cb843d3da1514697e31f44a8e5123cb0a95cea",
+      "nonce_12B_hex": "010000000000000000000001",
+      "plaintext_utf8": "{\"t\":\"ready\",\"fc\":1,\"z\":1}",
+      "plaintext_hex": "7b2274223a227265616479222c226663223a312c227a223a317d",
+      "ct_plus_tag_hex": "8718e05d3c879e423ed56a8eabfe54e953ce44a654b450b3c39c9ea7d67a71487d32ce47678139edfed7",
+      "ct_plus_tag_b64url": "hxjgXTyHnkI-1WqOq_5U6VPORKZUtFCzw5yep9Z6cUh9Ms5HZ4E57f7X",
+      "wire_json": "{\"t\":\"x\",\"c\":1,\"d\":\"hxjgXTyHnkI-1WqOq_5U6VPORKZUtFCzw5yep9Z6cUh9Ms5HZ4E57f7X\"}"
+    },
+    "ch2_and_to_ios_ctrl": {
+      "channel": 2,
+      "counter": 1,
+      "key_hex": "c5c26273f41c81b7ce489e982f90b29b63bac3ac650439143d1ac69261d77a86",
+      "nonce_12B_hex": "020000000000000000000001",
+      "plaintext_utf8": "{\"t\":\"pong\",\"ts\":1732572000000}",
+      "plaintext_hex": "7b2274223a22706f6e67222c227473223a313733323537323030303030307d",
+      "ct_plus_tag_hex": "5576dcb1748036cae43e5bdeb3aacf4d67982fe33bb98d190e64e57753bf46b0f97e823fe88eb6be68825368fa6a1c",
+      "ct_plus_tag_b64url": "VXbcsXSANsrkPlves6rPTWeYL-M7uY0ZDmTld1O_RrD5foI_6I62vmiCU2j6ahw",
+      "wire_json": "{\"t\":\"x\",\"c\":1,\"d\":\"VXbcsXSANsrkPlves6rPTWeYL-M7uY0ZDmTld1O_RrD5foI_6I62vmiCU2j6ahw\"}"
+    },
+    "ch3_ios_to_and_audio": {
+      "channel": 3,
+      "counter": 1,
+      "key_hex": "4b631ac9d96340cb9eb3a87972cb843d3da1514697e31f44a8e5123cb0a95cea",
+      "nonce_12B_hex": "030000000000000000000001",
+      "plaintext_hex": "2a0001021400b80102030405060708090a0b0c0d0e0f101112131400b81112131415161718191a1b1c1d1e1f20212223",
+      "ct_plus_tag_hex": "42856b38cd6cf41003fb154f7b5583efca8b4a734874c1192c3e388c491b2548a3de7f9d8bee6e278087410decc1fe282dd243453bc9c7f525dc4a039fc4133b",
+      "wire_bytes_hex": "0100000042856b38cd6cf41003fb154f7b5583efca8b4a734874c1192c3e388c491b2548a3de7f9d8bee6e278087410decc1fe282dd243453bc9c7f525dc4a039fc4133b"
+    },
+    "ch4_and_to_ios_audio": {
+      "channel": 4,
+      "counter": 1,
+      "key_hex": "c5c26273f41c81b7ce489e982f90b29b63bac3ac650439143d1ac69261d77a86",
+      "nonce_12B_hex": "040000000000000000000001",
+      "plaintext_hex": "01000001a000555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7ae",
+      "ct_plus_tag_hex": "7d13aa4548d40628bb53d7eeb280699293ebd207b7fc60ce4df3fb1edb000bca9d2ee73255b16996cffd39119ca7746d012f7ed63b3ea4e25ad2263572cc48db52797e4616dc97b9bbef919b86b6fbbc15b9a6adb9ffac950a8249a7b82428d5bb3676beb1fb77f8f616e3c4e239835a8d752a6e86c0bbd41223338dc77b26d990f58d7264f1802ddbb0ec2bdc0922623f31dd24d18ac4a3dd0702ab9bfa1f4ebf3d641f95e3d4f5a6a9d9666ab9701f99d94fcbe818",
+      "wire_bytes_hex": "010000007d13aa4548d40628bb53d7eeb280699293ebd207b7fc60ce4df3fb1edb000bca9d2ee73255b16996cffd39119ca7746d012f7ed63b3ea4e25ad2263572cc48db52797e4616dc97b9bbef919b86b6fbbc15b9a6adb9ffac950a8249a7b82428d5bb3676beb1fb77f8f616e3c4e239835a8d752a6e86c0bbd41223338dc77b26d990f58d7264f1802ddbb0ec2bdc0922623f31dd24d18ac4a3dd0702ab9bfa1f4ebf3d641f95e3d4f5a6a9d9666ab9701f99d94fcbe818"
+    },
+    "ch5_uncompressed": {
+      "channel": 5,
+      "counter": 1,
+      "key_hex": "c5c26273f41c81b7ce489e982f90b29b63bac3ac650439143d1ac69261d77a86",
+      "nonce_12B_hex": "050000000000000000000001",
+      "plaintext_utf8": "{\"t\":\"contacts\",\"v\":\"0123456789abcdef\",\"pg\":0,\"pgs\":1,\"list\":[{\"id\":\"1\",\"n\":\"Alice\",\"p\":[[\"+15550100\",\"Mobile\"]]}]}",
+      "plaintext_len": 115,
+      "compressed": false,
+      "ct_plus_tag_hex": "a7c19faacc4b93f875aa1e81d66503568ab074edef5a880618e5e0df5d1e909af939f876893584a588cbfbe0ccdb6f91e5958f90c9a1d46b63709600de8908317dd2f8324ae333302cc30851c5f3e61ac7fd1b39d33c7dbaad63c4ecde8e183783ad54078cec2ee1a6df24b61e9464f0a7f1011806120307c475724f067e61422a0842",
+      "ct_plus_tag_b64url": "p8GfqsxLk_h1qh6B1mUDVoqwdO3vWogGGOXg310ekJr5Ofh2iTWEpYjL--DM22-R5ZWPkMmh1GtjcJYA3okIMX3S-DJK4zMwLMMIUcXz5hrH_Rs50zx9uq1jxOzejhg3g61UB4zsLuGm3yS2HpRk8KfxARgGEgMHxHVyTwZ-YUIqCEI",
+      "wire_json": "{\"t\":\"xb\",\"c\":1,\"d\":\"p8GfqsxLk_h1qh6B1mUDVoqwdO3vWogGGOXg310ekJr5Ofh2iTWEpYjL--DM22-R5ZWPkMmh1GtjcJYA3okIMX3S-DJK4zMwLMMIUcXz5hrH_Rs50zx9uq1jxOzejhg3g61UB4zsLuGm3yS2HpRk8KfxARgGEgMHxHVyTwZ-YUIqCEI\"}"
+    },
+    "ch5_deflated": {
+      "channel": 5,
+      "counter": 2,
+      "key_hex": "c5c26273f41c81b7ce489e982f90b29b63bac3ac650439143d1ac69261d77a86",
+      "nonce_12B_hex": "050000000000000000000002",
+      "plaintext_utf8": "{\"t\":\"contacts\",\"v\":\"fedcba9876543210\",\"pg\":0,\"pgs\":1,\"list\":[{\"id\":\"1\",\"n\":\"Alice Anderson\",\"p\":[[\"+15550101\",\"Mobile\"],[\"+15550102\",\"Work\"]]},{\"id\":\"2\",\"n\":\"Bob Brown\",\"p\":[[\"+15550103\",\"Mobile\"],[\"+15550104\",\"Home\"]]},{\"id\":\"3\",\"n\":\"Charlie Clark\",\"p\":[[\"+15550105\",\"Mobile\"],[\"+15550106\",\"Work\"]]}],\"me\":{\"n\":\"Bridge Owner\",\"p\":[[\"+15550199\",\"Main\"]]}}",
+      "plaintext_len": 356,
+      "deflated_raw_hex": "6dceb10e82301006e05721b7da81024561031617e3e840180a546dacad294406c2bb7b8d241264baf4cf7f5f6f841e52688cee79d37740e08dcfab689b9a27877dcca230a03ec6af1ba4be1b1da49480921dee9523c816fb140b1a67a66423bc4cb7c27646bb2dec94b0a38c319ffaae7632b554022af28b038c2fc63ea0aa26328bc12ce6a6f6726b867f2cdcc6228c8fe62996583863c59d5b258557288ebfad41b60dc68beb2a0228a7e3f7342bdb9bf0ce8316768d2589c3b8d46e6bfa00",
+      "deflated_len": 192,
+      "compressed": true,
+      "ct_plus_tag_hex": "9891156646295c7bd6edc276661c0510c4188ab09e8e420b482a884155fd4ebe5049b63acfb325e69bad7b56edff56f9c123b406f5dc592b023a044f07e7dbf882f04b655b23471849c8e8083c414a7f3ceacf8d23f06995060fdbb0e9a3731eccbcd56d84e2694227f3f8968bfc7a01928d10ff11a71865c6141f197c86a46d0f19eb12d82fb1ecac95b54421859c81394657c9d3f57a29e58be523666559f25490fef416c8b81ae3f3e290675a56c4ad039fe786b9f1d0aed1cd7eb1312506cc5558ead7a1ac53a4260d94827c6de1",
+      "ct_plus_tag_b64url": "mJEVZkYpXHvW7cJ2ZhwFEMQYirCejkILSCqIQVX9Tr5QSbY6z7Ml5pute1bt_1b5wSO0BvXcWSsCOgRPB-fb-ILwS2VbI0cYScjoCDxBSn886s-NI_BplQYP27Dpo3MezLzVbYTiaUIn8_iWi_x6AZKNEP8RpxhlxhQfGXyGpG0PGesS2C-x7KyVtUQhhZyBOUZXydP1einli-UjZmVZ8lSQ_vQWyLga4_PikGdaVsStA5_nhrnx0K7RzX6xMSUGzFVY6tehrFOkJg2Ugnxt4Q",
+      "wire_json": "{\"t\":\"xb\",\"c\":2,\"d\":\"mJEVZkYpXHvW7cJ2ZhwFEMQYirCejkILSCqIQVX9Tr5QSbY6z7Ml5pute1bt_1b5wSO0BvXcWSsCOgRPB-fb-ILwS2VbI0cYScjoCDxBSn886s-NI_BplQYP27Dpo3MezLzVbYTiaUIn8_iWi_x6AZKNEP8RpxhlxhQfGXyGpG0PGesS2C-x7KyVtUQhhZyBOUZXydP1einli-UjZmVZ8lSQ_vQWyLga4_PikGdaVsStA5_nhrnx0K7RzX6xMSUGzFVY6tehrFOkJg2Ugnxt4Q\",\"z\":1}"
+    },
+    "ch2_zero_byte_plaintext": {
+      "channel": 2,
+      "counter": 2,
+      "key_hex": "c5c26273f41c81b7ce489e982f90b29b63bac3ac650439143d1ac69261d77a86",
+      "nonce_12B_hex": "020000000000000000000002",
+      "plaintext_hex": "",
+      "plaintext_len": 0,
+      "ct_plus_tag_hex": "fe9df6f6cb669f5797044fa932f01656",
+      "ct_plus_tag_b64url": "_p329stmn1eXBE-pMvAWVg",
+      "wire_json": "{\"t\":\"x\",\"c\":2,\"d\":\"_p329stmn1eXBE-pMvAWVg\"}"
+    },
+    "ch3_uint32_max_boundary": {
+      "channel": 3,
+      "counter": 4294967295,
+      "counter_hex_u32_le": "ffffffff",
+      "key_hex": "4b631ac9d96340cb9eb3a87972cb843d3da1514697e31f44a8e5123cb0a95cea",
+      "nonce_12B_hex": "0300000000000000ffffffff",
+      "plaintext_hex": "ffff01010400b8010203",
+      "ct_plus_tag_hex": "b5b08941c35590633201e9e6a0fbfb24e3c161d8a1f78eec1c17",
+      "wire_bytes_hex": "ffffffffb5b08941c35590633201e9e6a0fbfb24e3c161d8a1f78eec1c17"
+    }
+  },
+  "audio_frames": {
+    "ulaw_8khz": {
+      "seq": 1,
+      "codec": 0,
+      "count": 1,
+      "frames_hex": ["555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7ae"],
+      "encoded_hex": "01000001a000555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7ae"
+    },
+    "opus_16khz_2frames": {
+      "seq": 42,
+      "codec": 1,
+      "count": 2,
+      "frames_hex": ["b80102030405060708090a0b0c0d0e0f10111213", "b81112131415161718191a1b1c1d1e1f20212223"],
+      "encoded_hex": "2a0001021400b80102030405060708090a0b0c0d0e0f101112131400b81112131415161718191a1b1c1d1e1f20212223"
+    },
+    "telemetry_rx": {
+      "seq": 43,
+      "codec": 1,
+      "count": 0,
+      "ack_bytes_offset": 123456,
+      "encoded_hex": "2b000100727840e2010000000000"
+    },
+    "telemetry_vq": {
+      "seq": 44,
+      "codec": 1,
+      "count": 0,
+      "metric0": 15,
+      "metric1": 320,
+      "route_kind": 2,
+      "encoded_hex": "2c00010076710f0000004001000002"
+    }
+  },
+  "fragmentation": {
+    "mtu_185_g0_182": {
+      "mtu": 185,
+      "g0": 182,
+      "i_min": 82,
+      "k": "a1b2c3d4",
+      "original_json": "{\"t\":\"contacts\",\"v\":\"fedcba9876543210\",\"pg\":0,\"pgs\":1,\"list\":[{\"id\":\"1\",\"n\":\"Alice Anderson\",\"p\":[[\"+15550101\",\"Mobile\"],[\"+15550102\",\"Work\"]]},{\"id\":\"2\",\"n\":\"Bob Brown\",\"p\":[[\"+15550103\",\"Mobile\"],[\"+15550104\",\"Home\"]]},{\"id\":\"3\",\"n\":\"Charlie Clark\",\"p\":[[\"+15550105\",\"Mobile\"],[\"+15550106\",\"Work\"]]}],\"me\":{\"n\":\"Bridge Owner\",\"p\":[[\"+15550199\",\"Main\"]]}}",
+      "original_utf8_len": 356,
+      "chunks": [
+        {"i": 0, "n": 5, "d": "{\"t\":\"contacts\",\"v\":\"fedcba9876543210\",\"pg\":0,\"pgs\":1,\"list\":[{\"id\":\"1\",\"n\":\"Alice", "frag_json": "{\"t\":\"frag\",\"k\":\"a1b2c3d4\",\"i\":0,\"n\":5,\"d\":\"{\\\"t\\\":\\\"contacts\\\",\\\"v\\\":\\\"fedcba9876543210\\\",\\\"pg\\\":0,\\\"pgs\\\":1,\\\"list\\\":[{\\\"id\\\":\\\"1\\\",\\\"n\\\":\\\"Alice\"}"},
+        {"i": 1, "n": 5, "d": " Anderson\",\"p\":[[\"+15550101\",\"Mobile\"],[\"+15550102\",\"Work\"]]},{\"id\":\"2\",\"n\":\"Bob B", "frag_json": "{\"t\":\"frag\",\"k\":\"a1b2c3d4\",\"i\":1,\"n\":5,\"d\":\" Anderson\\\",\\\"p\\\":[[\\\"+15550101\\\",\\\"Mobile\\\"],[\\\"+15550102\\\",\\\"Work\\\"]]},{\\\"id\\\":\\\"2\\\",\\\"n\\\":\\\"Bob B\"}"},
+        {"i": 2, "n": 5, "d": "rown\",\"p\":[[\"+15550103\",\"Mobile\"],[\"+15550104\",\"Home\"]]},{\"id\":\"3\",\"n\":\"Charlie Cl", "frag_json": "{\"t\":\"frag\",\"k\":\"a1b2c3d4\",\"i\":2,\"n\":5,\"d\":\"rown\\\",\\\"p\\\":[[\\\"+15550103\\\",\\\"Mobile\\\"],[\\\"+15550104\\\",\\\"Home\\\"]]},{\\\"id\\\":\\\"3\\\",\\\"n\\\":\\\"Charlie Cl\"}"},
+        {"i": 3, "n": 5, "d": "ark\",\"p\":[[\"+15550105\",\"Mobile\"],[\"+15550106\",\"Work\"]]}],\"me\":{\"n\":\"Bridge Owner\",", "frag_json": "{\"t\":\"frag\",\"k\":\"a1b2c3d4\",\"i\":3,\"n\":5,\"d\":\"ark\\\",\\\"p\\\":[[\\\"+15550105\\\",\\\"Mobile\\\"],[\\\"+15550106\\\",\\\"Work\\\"]]}],\\\"me\\\":{\\\"n\\\":\\\"Bridge Owner\\\",\"}"},
+        {"i": 4, "n": 5, "d": "\"p\":[[\"+15550199\",\"Main\"]]}}", "frag_json": "{\"t\":\"frag\",\"k\":\"a1b2c3d4\",\"i\":4,\"n\":5,\"d\":\"\\\"p\\\":[[\\\"+15550199\\\",\\\"Main\\\"]]}}\"}"}
+      ]
+    },
+    "mtu_515_g0_512": {
+      "mtu": 515,
+      "g0": 512,
+      "i_min": 412,
+      "k": "e5f60718",
+      "original_json": "{\"t\":\"smslog\",\"v\":\"100:6\",\"pg\":0,\"pgs\":1,\"mode\":\"all\",\"list\":[{\"id\":\"100\",\"num\":\"+15550110\",\"body\":\"Offline BLE bridge message number 0 testing MTU 515 fragmentation boundary!\",\"ts\":1732572000000,\"sent\":0,\"out\":false},{\"id\":\"101\",\"num\":\"+15550111\",\"body\":\"Offline BLE bridge message number 1 testing MTU 515 fragmentation boundary!\",\"ts\":1732572001000,\"sent\":0,\"out\":false},{\"id\":\"102\",\"num\":\"+15550112\",\"body\":\"Offline BLE bridge message number 2 testing MTU 515 fragmentation boundary!\",\"ts\":1732572002000,\"sent\":0,\"out\":false},{\"id\":\"103\",\"num\":\"+15550113\",\"body\":\"Offline BLE bridge message number 3 testing MTU 515 fragmentation boundary!\",\"ts\":1732572003000,\"sent\":0,\"out\":false},{\"id\":\"104\",\"num\":\"+15550114\",\"body\":\"Offline BLE bridge message number 4 testing MTU 515 fragmentation boundary!\",\"ts\":1732572004000,\"sent\":0,\"out\":false},{\"id\":\"105\",\"num\":\"+15550115\",\"body\":\"Offline BLE bridge message number 5 testing MTU 515 fragmentation boundary!\",\"ts\":1732572005000,\"sent\":0,\"out\":false}]}",
+      "original_utf8_len": 999,
+      "chunks": [
+        {"i": 0, "n": 3, "d": "{\"t\":\"smslog\",\"v\":\"100:6\",\"pg\":0,\"pgs\":1,\"mode\":\"all\",\"list\":[{\"id\":\"100\",\"num\":\"+15550110\",\"body\":\"Offline BLE bridge message number 0 testing MTU 515 fragmentation boundary!\",\"ts\":1732572000000,\"sent\":0,\"out\":false},{\"id\":\"101\",\"num\":\"+15550111\",\"body\":\"Offline BLE bridge message number 1 testing MTU 515 fragmentation boundary!\",\"ts\":1732572001000,\"sent\":0,\"out\":false},{\"id\":\"102\",\"num\":\"+15550112\",", "frag_json": "{\"t\":\"frag\",\"k\":\"e5f60718\",\"i\":0,\"n\":3,\"d\":\"{\\\"t\\\":\\\"smslog\\\",\\\"v\\\":\\\"100:6\\\",\\\"pg\\\":0,\\\"pgs\\\":1,\\\"mode\\\":\\\"all\\\",\\\"list\\\":[{\\\"id\\\":\\\"100\\\",\\\"num\\\":\\\"+15550110\\\",\\\"body\\\":\\\"Offline BLE bridge message number 0 testing MTU 515 fragmentation boundary!\\\",\\\"ts\\\":1732572000000,\\\"sent\\\":0,\\\"out\\\":false},{\\\"id\\\":\\\"101\\\",\\\"num\\\":\\\"+15550111\\\",\\\"body\\\":\\\"Offline BLE bridge message number 1 testing MTU 515 fragmentation boundary!\\\",\\\"ts\\\":1732572001000,\\\"sent\\\":0,\\\"out\\\":false},{\\\"id\\\":\\\"102\\\",\\\"num\\\":\\\"+15550112\\\",\"}"},
+        {"i": 1, "n": 3, "d": "\"body\":\"Offline BLE bridge message number 2 testing MTU 515 fragmentation boundary!\",\"ts\":1732572002000,\"sent\":0,\"out\":false},{\"id\":\"103\",\"num\":\"+15550113\",\"body\":\"Offline BLE bridge message number 3 testing MTU 515 fragmentation boundary!\",\"ts\":1732572003000,\"sent\":0,\"out\":false},{\"id\":\"104\",\"num\":\"+15550114\",\"body\":\"Offline BLE bridge message number 4 testing MTU 515 fragmentation boundary!\",\"ts\":1732572004", "frag_json": "{\"t\":\"frag\",\"k\":\"e5f60718\",\"i\":1,\"n\":3,\"d\":\"\\\"body\\\":\\\"Offline BLE bridge message number 2 testing MTU 515 fragmentation boundary!\\\",\\\"ts\\\":1732572002000,\\\"sent\\\":0,\\\"out\\\":false},{\\\"id\\\":\\\"103\\\",\\\"num\\\":\\\"+15550113\\\",\\\"body\\\":\\\"Offline BLE bridge message number 3 testing MTU 515 fragmentation boundary!\\\",\\\"ts\\\":1732572003000,\\\"sent\\\":0,\\\"out\\\":false},{\\\"id\\\":\\\"104\\\",\\\"num\\\":\\\"+15550114\\\",\\\"body\\\":\\\"Offline BLE bridge message number 4 testing MTU 515 fragmentation boundary!\\\",\\\"ts\\\":1732572004\"}"},
+        {"i": 2, "n": 3, "d": "000,\"sent\":0,\"out\":false},{\"id\":\"105\",\"num\":\"+15550115\",\"body\":\"Offline BLE bridge message number 5 testing MTU 515 fragmentation boundary!\",\"ts\":1732572005000,\"sent\":0,\"out\":false}]}", "frag_json": "{\"t\":\"frag\",\"k\":\"e5f60718\",\"i\":2,\"n\":3,\"d\":\"000,\\\"sent\\\":0,\\\"out\\\":false},{\\\"id\\\":\\\"105\\\",\\\"num\\\":\\\"+15550115\\\",\\\"body\\\":\\\"Offline BLE bridge message number 5 testing MTU 515 fragmentation boundary!\\\",\\\"ts\\\":1732572005000,\\\"sent\\\":0,\\\"out\\\":false}]}\"}"}
+      ]
+    }
+  },
+  "anti_replay_cases": {
+    "ch1_monotonic": [
+      {"counter": 1, "tamper_tag": false, "expected_accept": true, "expected_max_seen": 1, "reason": "initial packet (> -1)"},
+      {"counter": 1, "tamper_tag": false, "expected_accept": false, "expected_max_seen": 1, "reason": "duplicate counter rejected"},
+      {"counter": 0, "tamper_tag": false, "expected_accept": false, "expected_max_seen": 1, "reason": "older counter rejected"},
+      {"counter": 2, "tamper_tag": true, "expected_accept": false, "expected_max_seen": 1, "reason": "tampered GCM tag rejected without advancing maxSeen"},
+      {"counter": 2, "tamper_tag": false, "expected_accept": true, "expected_max_seen": 2, "reason": "valid counter 2 accepted after tampered attempt"},
+      {"counter": 5, "tamper_tag": false, "expected_accept": true, "expected_max_seen": 5, "reason": "monotonic gap allowed on Ch 1"}
+    ],
+    "ch3_sliding_bitmask_64": [
+      {"counter": 1, "tamper_tag": false, "expected_accept": true, "expected_max_seen": 1, "expected_mask_hex": "0000000000000001", "reason": "initial packet sets bit 0 (mask=0x1)"},
+      {"counter": 10, "tamper_tag": false, "expected_accept": true, "expected_max_seen": 10, "expected_mask_hex": "0000000000000201", "reason": "advance by 9: (0x1 << 9) | 1"},
+      {"counter": 5, "tamper_tag": false, "expected_accept": true, "expected_max_seen": 10, "expected_mask_hex": "0000000000000221", "reason": "out-of-order diff=5 (< 64): sets bit 5"},
+      {"counter": 5, "tamper_tag": false, "expected_accept": false, "expected_max_seen": 10, "expected_mask_hex": "0000000000000221", "reason": "duplicate out-of-order counter 5 rejected"},
+      {"counter": 70, "tamper_tag": false, "expected_accept": true, "expected_max_seen": 70, "expected_mask_hex": "1000000000000001", "reason": "advance by 60 (< 64): shifts existing bits by 60"},
+      {"counter": 7, "tamper_tag": false, "expected_accept": true, "expected_max_seen": 70, "expected_mask_hex": "9000000000000001", "reason": "boundary diff=63 accepted (bit 63 was 0)"},
+      {"counter": 7, "tamper_tag": false, "expected_accept": false, "expected_max_seen": 70, "expected_mask_hex": "9000000000000001", "reason": "duplicate boundary counter 7 rejected"},
+      {"counter": 6, "tamper_tag": false, "expected_accept": false, "expected_max_seen": 70, "expected_mask_hex": "9000000000000001", "reason": "diff=64 out of 64-bit window rejected"},
+      {"counter": 100, "tamper_tag": true, "expected_accept": false, "expected_max_seen": 70, "expected_mask_hex": "9000000000000001", "reason": "tampered GCM tag on counter 100 rejected without mutating maxSeen or mask"},
+      {"counter": 100, "tamper_tag": false, "expected_accept": true, "expected_max_seen": 100, "expected_mask_hex": "0000000040000001", "reason": "valid counter 100 accepted after tampered attempt (shift=30)"},
+      {"counter": 200, "tamper_tag": false, "expected_accept": true, "expected_max_seen": 200, "expected_mask_hex": "0000000000000001", "reason": "advance by 100 (>= 64) resets mask to 0x1"}
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+# Build & local toolchain outputs
+ble-bridge/tools/
+ble-bridge/android/.gradle/
+ble-bridge/android/build/
+ble-bridge/android/app/build/
+ble-bridge/android/local.properties
+*.apk
+*.ap_
+*.jar
+__pycache__/
+*.pyc
+.DS_Store
