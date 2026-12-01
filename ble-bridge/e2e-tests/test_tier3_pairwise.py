@@ -67,9 +67,19 @@ class TestTier3PairwiseIntegration(unittest.TestCase):
         g0 = pr.compute_g0(185)
         reasm = pr.FragmentReassembler()
 
+        ascii_pool = [chr(c) for c in range(48, 123) if chr(c) not in ('"', "\\", "/")]
+        ch5_items = [
+            {
+                "num": f"+1555{(idx * 7919) % 10000000:07d}",
+                "dur": 10 + (idx * 37) % 300,
+                "ts": 1700000000 + idx * 131071,
+                "tag": "".join(ascii_pool[(idx * 17 + k * 29) % len(ascii_pool)] for k in range(16)),
+            }
+            for idx in range(40)
+        ]
         for ch, big_msg in (
             (2, {"t": "device", "note": "D" * 2048}),
-            (5, {"t": "calls", "items": [{"num": "+15551234", "dur": 42}] * 60}),
+            (5, {"t": "calls", "items": ch5_items}),
         ):
             env = android_s.encrypt_control(big_msg, channel=ch)
             chunks = pr.fragment_json(json.dumps(env, separators=(",", ":")), g0)

@@ -329,9 +329,12 @@ class TestTier2F04AesGcmBoundaries(unittest.TestCase):
         self.assertNotIn("z", e_small)
         self.assertEqual(ios_s.decrypt_control(e_small), small)
 
-        # Incompressible high-entropy string >= 200B -> compressed >= original -> must NOT set "z":1
-        rand_hex = os.urandom(140).hex()
-        incomp = {"t": "contacts", "d": rand_hex}
+        # Incompressible >= 200B payload -> compressed >= original -> must NOT set "z":1
+        import random
+        ascii_pool = [chr(c) for c in range(32, 127) if c not in (34, 92)]
+        rng = random.Random(444)
+        rand_text = "".join(rng.choices(ascii_pool, k=179))
+        incomp = {"t": "contacts", "d": rand_text}
         e_incomp = android_s.encrypt_control(incomp, channel=pr.CH_ANDROID_TO_IOS_BULK)
         self.assertNotIn("z", e_incomp)
         self.assertEqual(ios_s.decrypt_control(e_incomp), incomp)
