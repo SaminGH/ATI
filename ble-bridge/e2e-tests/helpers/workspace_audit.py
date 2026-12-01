@@ -709,7 +709,7 @@ def inspect_apk(apk_path: Path, feature: str, root: Optional[Path] = None) -> Di
         badging_out = proc.stdout
         if "name='com.blebridge.android'" not in badging_out:
             raise AssertionError(f"[CONTRACT FAILURE][{feature}] APK package is not com.blebridge.android")
-        if "sdkVersion:'31'" not in badging_out:
+        if "sdkVersion:'31'" not in badging_out and "minSdkVersion:'31'" not in badging_out:
             raise AssertionError(f"[CONTRACT FAILURE][{feature}] APK minSdkVersion is not 31")
         if "targetSdkVersion:'35'" not in badging_out:
             raise AssertionError(f"[CONTRACT FAILURE][{feature}] APK targetSdkVersion is not 35")
