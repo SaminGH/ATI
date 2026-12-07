@@ -24,6 +24,8 @@ import android.os.ParcelUuid
 import android.os.SystemClock
 import com.blebridge.android.crypto.AesGcmSession
 import com.blebridge.android.crypto.LinkKeyManager
+import com.blebridge.android.logging.BridgeLogStore
+import com.blebridge.android.logging.CrashGuard
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -217,7 +219,9 @@ class BleBridgeGattEngine(
     }
 
     fun requestHighPhyIfSupported(address: String) {
-        transport.requestHighPhyIfSupported(address)
+        CrashGuard.runGuarded(ENGINE_TAG, "transport.requestHighPhyIfSupported") {
+            transport.requestHighPhyIfSupported(address)
+        }
     }
 
     fun refreshAdvertising() {
@@ -226,25 +230,30 @@ class BleBridgeGattEngine(
         val pairingOpen = linkKeyManager.isPairingWindowOpen(now)
         if (pairedPub == null && !pairingOpen) {
             timer.cancelTag(TAG_ADV_ROTATE)
-            transport.stopAdvertising()
+            CrashGuard.runGuarded(ENGINE_TAG, "transport.stopAdvertising") {
+                transport.stopAdvertising()
+            }
             return
         }
         val mfrData = if (pairedPub != null) {
             try {
                 linkKeyManager.buildRotatingAdvData(pairedPub)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                BridgeLogStore.w(ENGINE_TAG, "buildRotatingAdvData failed", e)
                 null
             }
         } else {
             null
         }
         val pairingRemainingMs = if (pairingOpen) linkKeyManager.getQrRemainingMs(now) else 0L
-        transport.refreshAdvertising(
-            paired = pairedPub != null,
-            pairingOpen = pairingOpen,
-            mfrData = mfrData,
-            pairingRemainingMs = pairingRemainingMs,
-        )
+        CrashGuard.runGuarded(ENGINE_TAG, "transport.refreshAdvertising") {
+            transport.refreshAdvertising(
+                paired = pairedPub != null,
+                pairingOpen = pairingOpen,
+                mfrData = mfrData,
+                pairingRemainingMs = pairingRemainingMs,
+            )
+        }
         timer.cancelTag(TAG_ADV_ROTATE)
         if (pairingOpen) {
             timer.schedule(TAG_ADV_ROTATE, pairingRemainingMs + 1_000L, Runnable { refreshAdvertising() })
@@ -261,7 +270,8 @@ class BleBridgeGattEngine(
             for (addr in connectedBridgeAddresses) {
                 try {
                     transport.notifyCharacteristic(addr, CONTROL_CHAR_UUID, restartBytes)
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    BridgeLogStore.w(ENGINE_TAG, "Failed to notify restart to $addr", e)
                 }
             }
         }
@@ -277,7 +287,9 @@ class BleBridgeGattEngine(
             return
         }
         if (connected) {
-            callbacks.onLinkStateChanged()
+            CrashGuard.runGuarded(ENGINE_TAG, "callbacks.onLinkStateChanged") {
+                callbacks.onLinkStateChanged()
+            }
             return
         }
         var shouldResetSession = false
@@ -302,7 +314,9 @@ class BleBridgeGattEngine(
         if (shouldResetSession) {
             tearDownActiveSession(clearQueues = true)
         }
-        callbacks.onLinkStateChanged()
+        CrashGuard.runGuarded(ENGINE_TAG, "callbacks.onLinkStateChanged") {
+            callbacks.onLinkStateChanged()
+        }
     }
 
     fun onDescriptorWriteRequest(
@@ -336,7 +350,9 @@ class BleBridgeGattEngine(
                     }
                 }
             }
-            callbacks.onLinkStateChanged()
+            CrashGuard.runGuarded(ENGINE_TAG, "callbacks.onLinkStateChanged") {
+                callbacks.onLinkStateChanged()
+            }
         }
         return 0
     }
@@ -347,8 +363,13 @@ class BleBridgeGattEngine(
                 mtu = newMtu
                 g0 = MessageFragmenter.computeG0(newMtu)
             }
-            if (callbacks.readPersistedMtu() != newMtu) {
-                callbacks.onPersistMtu(newMtu)
+            val persisted = CrashGuard.runGuarded(ENGINE_TAG, "callbacks.readPersistedMtu", fallback = 0) {
+                callbacks.readPersistedMtu()
+            }
+            if (persisted != newMtu) {
+                CrashGuard.runGuarded(ENGINE_TAG, "callbacks.onPersistMtu") {
+                    callbacks.onPersistMtu(newMtu)
+                }
             }
             synchronized(schedulerLock) {
                 if (newMtu < 400 && ratePacingBps == 0) {
@@ -361,7 +382,9 @@ class BleBridgeGattEngine(
     fun restoreMtuIfUnset() {
         val currentG0 = synchronized(stateLock) {
             if (mtu == 0) {
-                val persisted = callbacks.readPersistedMtu()
+                val persisted = CrashGuard.runGuarded(ENGINE_TAG, "callbacks.readPersistedMtu", fallback = 0) {
+                    callbacks.readPersistedMtu()
+                }
                 if (persisted >= 23) {
                     mtu = persisted
                     g0 = MessageFragmenter.computeG0(persisted)
@@ -391,7 +414,9 @@ class BleBridgeGattEngine(
         if (!preparedWrite) {
             val ack = if (needResponse) GattWriteAck(status = 0, offset = 0, value = null) else null
             if (ack != null) {
-                beforePayloadDispatch?.invoke(ack)
+                CrashGuard.runGuarded(ENGINE_TAG, "beforePayloadDispatch") {
+                    beforePayloadDispatch?.invoke(ack)
+                }
             }
             handleCharacteristicPayload(address, charUuid, value)
             return ack
@@ -465,19 +490,24 @@ class BleBridgeGattEngine(
                 val m0 = bb.int.toLong() and 0xFFFFFFFFL
                 val m1 = bb.int.toLong() and 0xFFFFFFFFL
                 val rk = if (bb.remaining() >= 1) bb.get().toInt() and 0xFF else 0
-                callbacks.onVoiceQualityTelemetry(m0, m1, rk)
+                CrashGuard.runGuarded(ENGINE_TAG, "callbacks.onVoiceQualityTelemetry") {
+                    callbacks.onVoiceQualityTelemetry(m0, m1, rk)
+                }
                 return
             }
         }
         if (pt.size > 2) {
-            callbacks.onAudioRxFrame(pt)
+            CrashGuard.runGuarded(ENGINE_TAG, "callbacks.onAudioRxFrame") {
+                callbacks.onAudioRxFrame(pt)
+            }
         }
     }
 
     private fun handleControlRx(address: String, payload: ByteArray) {
         val raw = try {
             JSONObject(String(payload, Charsets.UTF_8))
-        } catch (_: JSONException) {
+        } catch (e: JSONException) {
+            BridgeLogStore.w(ENGINE_TAG, "Ignoring malformed JSON control payload", e)
             return
         }
         val msg = if (raw.opt("t") == "frag") {
@@ -513,10 +543,14 @@ class BleBridgeGattEngine(
                     targetAddress = prevAddr,
                 )
             }
-            callbacks.onPeerReplaced()
+            CrashGuard.runGuarded(ENGINE_TAG, "callbacks.onPeerReplaced") {
+                callbacks.onPeerReplaced()
+            }
             if (prevAddr != null && prevAddr != address) {
                 timer.schedule(TAG_PAIR_DISCONNECT, 800L, Runnable {
-                    transport.cancelConnection(prevAddr)
+                    CrashGuard.runGuarded(ENGINE_TAG, "transport.cancelConnection") {
+                        transport.cancelConnection(prevAddr)
+                    }
                 })
             }
         }
@@ -528,7 +562,9 @@ class BleBridgeGattEngine(
             forgottenPendingAddress = null
         }
         timer.schedule(TAG_PAIR_ADV_REFRESH, 1_500L, Runnable { refreshAdvertising() })
-        callbacks.onLinkStateChanged()
+        CrashGuard.runGuarded(ENGINE_TAG, "callbacks.onLinkStateChanged") {
+            callbacks.onLinkStateChanged()
+        }
     }
 
     private fun handleHelloMessage(address: String, msg: JSONObject) {
@@ -548,7 +584,9 @@ class BleBridgeGattEngine(
             resetFlowControl()
             enqueueUnencryptedControl(result.reply, targetAddress = address, priorityFirst = true)
             scheduleHandshakeTimeout(address, newSession)
-            callbacks.onLinkStateChanged()
+            CrashGuard.runGuarded(ENGINE_TAG, "callbacks.onLinkStateChanged") {
+                callbacks.onLinkStateChanged()
+            }
             return
         }
 
@@ -575,7 +613,9 @@ class BleBridgeGattEngine(
         resetFlowControl()
         enqueueUnencryptedControl(result.reply, targetAddress = address, priorityFirst = true)
         scheduleHandshakeTimeout(address, newSession)
-        callbacks.onLinkStateChanged()
+        CrashGuard.runGuarded(ENGINE_TAG, "callbacks.onLinkStateChanged") {
+            callbacks.onLinkStateChanged()
+        }
     }
 
     private fun scheduleHandshakeTimeout(address: String, newSession: AesGcmSession) {
@@ -595,8 +635,12 @@ class BleBridgeGattEngine(
                 }
             }
             if (timedOut) {
-                transport.cancelConnection(address)
-                callbacks.onLinkStateChanged()
+                CrashGuard.runGuarded(ENGINE_TAG, "transport.cancelConnection(timeout)") {
+                    transport.cancelConnection(address)
+                }
+                CrashGuard.runGuarded(ENGINE_TAG, "callbacks.onLinkStateChanged(timeout)") {
+                    callbacks.onLinkStateChanged()
+                }
             }
         })
     }
@@ -615,7 +659,9 @@ class BleBridgeGattEngine(
             }
             cancelHandshakeTimeout()
             resetFlowControl()
-            callbacks.onLinkStateChanged()
+            CrashGuard.runGuarded(ENGINE_TAG, "callbacks.onLinkStateChanged(promote)") {
+                callbacks.onLinkStateChanged()
+            }
         } else {
             val sess = synchronized(stateLock) {
                 val currentAddr = activeAddress
@@ -636,7 +682,9 @@ class BleBridgeGattEngine(
             }
             if (newlyVerified) {
                 cancelHandshakeTimeout()
-                callbacks.onLinkStateChanged()
+                CrashGuard.runGuarded(ENGINE_TAG, "callbacks.onLinkStateChanged(verified)") {
+                    callbacks.onLinkStateChanged()
+                }
             }
         }
 
@@ -661,8 +709,12 @@ class BleBridgeGattEngine(
                                 sessionVerified = false
                             }
                         }
-                        callbacks.onUnpairedNoticeSent()
-                        callbacks.onLinkStateChanged()
+                        CrashGuard.runGuarded(ENGINE_TAG, "callbacks.onUnpairedNoticeSent") {
+                            callbacks.onUnpairedNoticeSent()
+                        }
+                        CrashGuard.runGuarded(ENGINE_TAG, "callbacks.onLinkStateChanged(unpaired)") {
+                            callbacks.onLinkStateChanged()
+                        }
                         refreshAdvertising()
                     }
                 }
@@ -670,7 +722,9 @@ class BleBridgeGattEngine(
             return
         }
 
-        callbacks.onEncryptedControlMessage(address, decrypted)
+        CrashGuard.runGuarded(ENGINE_TAG, "callbacks.onEncryptedControlMessage") {
+            callbacks.onEncryptedControlMessage(address, decrypted)
+        }
     }
 
     fun sendControl(
@@ -956,7 +1010,9 @@ class BleBridgeGattEngine(
         val chosenKind = kindToSend ?: return
         val targetAddr = targetToSend ?: return
 
-        val rc = transport.notifyCharacteristic(targetAddr, pkt.charUuid, pkt.value)
+        val rc = CrashGuard.runGuarded(ENGINE_TAG, "transport.notifyCharacteristic", fallback = 257) {
+            transport.notifyCharacteristic(targetAddr, pkt.charUuid, pkt.value)
+        }
         if (rc != 0) {
             var stuckReason: String? = null
             synchronized(schedulerLock) {
@@ -1092,7 +1148,11 @@ class BleBridgeGattEngine(
         }
 
         if (onSentCallback != null) {
-            timer.post(Runnable { onSentCallback!!.invoke() })
+            timer.post(Runnable {
+                CrashGuard.runGuarded(ENGINE_TAG, "onSentCallback") {
+                    onSentCallback!!.invoke()
+                }
+            })
         }
         if (stuckReason != null) {
             handleStuckNotifications(stuckReason!!)
@@ -1195,7 +1255,9 @@ class BleBridgeGattEngine(
             lastReopenWallMs = wallClock()
         }
         tearDownActiveSession(clearQueues = true)
-        transport.reopenGattServer(reason)
+        CrashGuard.runGuarded(ENGINE_TAG, "transport.reopenGattServer") {
+            transport.reopenGattServer(reason)
+        }
     }
 
     fun tearDownActiveSession(clearQueues: Boolean = true) {
@@ -1337,6 +1399,7 @@ class BleBridgeGattEngine(
         const val NOTIFY_ERROR_RETRY_DELAY_MS: Long = 150L
         const val MAX_FLOW_WINDOW_BYTES: Long = 24_000L
 
+        private const val ENGINE_TAG = "BleBridgeGattEngine"
         private const val TAG_ADV_ROTATE = "adv_rotate"
         private const val TAG_PAIR_ADV_REFRESH = "pair_adv_refresh"
         private const val TAG_PAIR_DISCONNECT = "pair_disconnect"
@@ -1386,7 +1449,9 @@ class BleGattBridgeServer(
                 synchronized(timerHandles) {
                     timerHandles[tag]?.remove(wrapped)
                 }
-                task.run()
+                CrashGuard.runGuarded(TAG, "timer.schedule($tag)") {
+                    task.run()
+                }
             }
             synchronized(timerHandles) {
                 val list = timerHandles.getOrPut(tag) { mutableListOf() }
@@ -1416,7 +1481,11 @@ class BleGattBridgeServer(
         }
 
         override fun post(task: Runnable) {
-            mainHandler.post(task)
+            mainHandler.post {
+                CrashGuard.runGuarded(TAG, "timer.post") {
+                    task.run()
+                }
+            }
         }
     }
 
@@ -1475,7 +1544,12 @@ class BleGattBridgeServer(
         }
 
         override fun reopenGattServer(reason: String) {
-            mainHandler.post { this@BleGattBridgeServer.reopenGattServer() }
+            BridgeLogStore.w(TAG, "Scheduling GATT server reopen: reason=$reason")
+            mainHandler.post {
+                CrashGuard.runGuarded(TAG, "transport.reopenGattServer") {
+                    this@BleGattBridgeServer.reopenGattServer()
+                }
+            }
         }
 
         @SuppressLint("MissingPermission")
@@ -1507,13 +1581,19 @@ class BleGattBridgeServer(
 
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
-            advertisingActive = true
+            CrashGuard.runGuarded(TAG, "advertiseCallback.onStartSuccess") {
+                advertisingActive = true
+                BridgeLogStore.d(TAG, "BLE advertising started")
+            }
         }
 
         override fun onStartFailure(errorCode: Int) {
-            advertisingActive = false
-            if (errorCode == ADVERTISE_FAILED_DATA_TOO_LARGE && lastAdvertisingWithMfrData) {
-                startOrRestartAdvertising(mfrData = null)
+            CrashGuard.runGuarded(TAG, "advertiseCallback.onStartFailure") {
+                advertisingActive = false
+                BridgeLogStore.w(TAG, "BLE advertising failed errorCode=$errorCode")
+                if (errorCode == ADVERTISE_FAILED_DATA_TOO_LARGE && lastAdvertisingWithMfrData) {
+                    startOrRestartAdvertising(mfrData = null)
+                }
             }
         }
     }
@@ -1521,23 +1601,33 @@ class BleGattBridgeServer(
     private val gattCallback = object : BluetoothGattServerCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
-            deviceMap[device.address] = device
-            val connected = newState == BluetoothProfile.STATE_CONNECTED
-            val isBonded = try {
-                if (hasConnectPermission()) device.bondState == BluetoothDevice.BOND_BONDED else false
-            } catch (_: SecurityException) {
-                false
-            }
-            engine.onConnectionStateChange(device.address, status, connected, isBonded)
-            if (!connected) {
-                deviceMap.remove(device.address)
+            CrashGuard.runGuarded(TAG, "gattCallback.onConnectionStateChange") {
+                deviceMap[device.address] = device
+                val connected = newState == BluetoothProfile.STATE_CONNECTED
+                val isBonded = try {
+                    if (hasConnectPermission()) device.bondState == BluetoothDevice.BOND_BONDED else false
+                } catch (t: SecurityException) {
+                    BridgeLogStore.w(TAG, "bondState check failed in onConnectionStateChange", t)
+                    false
+                }
+                BridgeLogStore.i(
+                    TAG,
+                    "GATT connection state changed addr=${device.address} status=$status connected=$connected bonded=$isBonded",
+                )
+                engine.onConnectionStateChange(device.address, status, connected, isBonded)
+                if (!connected) {
+                    deviceMap.remove(device.address)
+                }
             }
         }
 
         @SuppressLint("MissingPermission")
         override fun onServiceAdded(status: Int, service: BluetoothGattService) {
-            val peers = getConnectedBridgePeerAddresses()
-            engine.onServiceAdded(status, peers)
+            CrashGuard.runGuarded(TAG, "gattCallback.onServiceAdded") {
+                BridgeLogStore.i(TAG, "GATT service added status=$status uuid=${service.uuid}")
+                val peers = getConnectedBridgePeerAddresses()
+                engine.onServiceAdded(status, peers)
+            }
         }
 
         @SuppressLint("MissingPermission")
@@ -1550,41 +1640,48 @@ class BleGattBridgeServer(
             offset: Int,
             value: ByteArray,
         ) {
-            deviceMap[device.address] = device
-            var responseSent = false
-            val ack = engine.onCharacteristicWriteRequest(
-                address = device.address,
-                charUuid = characteristic.uuid,
-                preparedWrite = preparedWrite,
-                needResponse = responseNeeded,
-                offset = offset,
-                value = value,
-                beforePayloadDispatch = { writeAck ->
-                    if (responseNeeded && hasConnectPermission()) {
-                        try {
-                            gattServer?.sendResponse(device, requestId, writeAck.status, writeAck.offset, writeAck.value)
-                            responseSent = true
-                        } catch (_: SecurityException) {
+            CrashGuard.runGuarded(TAG, "gattCallback.onCharacteristicWriteRequest") {
+                deviceMap[device.address] = device
+                var responseSent = false
+                val ack = engine.onCharacteristicWriteRequest(
+                    address = device.address,
+                    charUuid = characteristic.uuid,
+                    preparedWrite = preparedWrite,
+                    needResponse = responseNeeded,
+                    offset = offset,
+                    value = value,
+                    beforePayloadDispatch = { writeAck ->
+                        if (responseNeeded && hasConnectPermission()) {
+                            try {
+                                gattServer?.sendResponse(device, requestId, writeAck.status, writeAck.offset, writeAck.value)
+                                responseSent = true
+                            } catch (t: SecurityException) {
+                                BridgeLogStore.w(TAG, "sendResponse failed beforePayloadDispatch", t)
+                            }
                         }
+                    },
+                )
+                if (!responseSent && ack != null && responseNeeded && hasConnectPermission()) {
+                    try {
+                        gattServer?.sendResponse(device, requestId, ack.status, ack.offset, ack.value)
+                    } catch (t: SecurityException) {
+                        BridgeLogStore.w(TAG, "sendResponse failed in onCharacteristicWriteRequest", t)
                     }
-                },
-            )
-            if (!responseSent && ack != null && responseNeeded && hasConnectPermission()) {
-                try {
-                    gattServer?.sendResponse(device, requestId, ack.status, ack.offset, ack.value)
-                } catch (_: SecurityException) {
                 }
             }
         }
 
         @SuppressLint("MissingPermission")
         override fun onExecuteWrite(device: BluetoothDevice, requestId: Int, execute: Boolean) {
-            deviceMap[device.address] = device
-            val ack = engine.onExecuteWrite(device.address, execute)
-            if (hasConnectPermission()) {
-                try {
-                    gattServer?.sendResponse(device, requestId, ack.status, ack.offset, ack.value)
-                } catch (_: SecurityException) {
+            CrashGuard.runGuarded(TAG, "gattCallback.onExecuteWrite") {
+                deviceMap[device.address] = device
+                val ack = engine.onExecuteWrite(device.address, execute)
+                if (hasConnectPermission()) {
+                    try {
+                        gattServer?.sendResponse(device, requestId, ack.status, ack.offset, ack.value)
+                    } catch (t: SecurityException) {
+                        BridgeLogStore.w(TAG, "sendResponse failed in onExecuteWrite", t)
+                    }
                 }
             }
         }
@@ -1593,34 +1690,64 @@ class BleGattBridgeServer(
         override fun onDescriptorWriteRequest(
             device: BluetoothDevice,
             requestId: Int,
-            descriptor: BluetoothGattDescriptor,
+            descriptor: BluetoothGattDescriptor?,
             preparedWrite: Boolean,
             responseNeeded: Boolean,
             offset: Int,
-            value: ByteArray,
+            value: ByteArray?,
         ) {
-            deviceMap[device.address] = device
-            val status = engine.onDescriptorWriteRequest(
-                address = device.address,
-                charUuid = descriptor.characteristic.uuid,
-                descriptorUuid = descriptor.uuid,
-                value = value,
-            )
-            if (responseNeeded && hasConnectPermission()) {
-                try {
-                    gattServer?.sendResponse(device, requestId, status, 0, null)
-                } catch (_: SecurityException) {
+            CrashGuard.runGuarded(TAG, "gattCallback.onDescriptorWriteRequest") {
+                deviceMap[device.address] = device
+                val charUuid = descriptor?.characteristic?.uuid
+                val descriptorUuid = descriptor?.uuid
+                if (charUuid == null || descriptorUuid == null) {
+                    BridgeLogStore.w(
+                        TAG,
+                        "Ignoring descriptor write with null characteristic/descriptor UUID from ${device.address}",
+                    )
+                    if (responseNeeded && hasConnectPermission()) {
+                        try {
+                            gattServer?.sendResponse(
+                                device,
+                                requestId,
+                                android.bluetooth.BluetoothGatt.GATT_FAILURE,
+                                0,
+                                null,
+                            )
+                        } catch (t: SecurityException) {
+                            BridgeLogStore.w(TAG, "sendResponse failed for null descriptor", t)
+                        }
+                    }
+                    return@runGuarded
+                }
+                val status = engine.onDescriptorWriteRequest(
+                    address = device.address,
+                    charUuid = charUuid,
+                    descriptorUuid = descriptorUuid,
+                    value = value ?: ByteArray(0),
+                )
+                if (responseNeeded && hasConnectPermission()) {
+                    try {
+                        gattServer?.sendResponse(device, requestId, status, 0, null)
+                    } catch (t: SecurityException) {
+                        BridgeLogStore.w(TAG, "sendResponse failed in onDescriptorWriteRequest", t)
+                    }
                 }
             }
         }
 
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
-            deviceMap[device.address] = device
-            engine.onMtuChanged(device.address, mtu)
+            CrashGuard.runGuarded(TAG, "gattCallback.onMtuChanged") {
+                deviceMap[device.address] = device
+                BridgeLogStore.d(TAG, "GATT MTU changed addr=${device.address} mtu=$mtu")
+                engine.onMtuChanged(device.address, mtu)
+            }
         }
 
         override fun onNotificationSent(device: BluetoothDevice, status: Int) {
-            engine.onNotificationSent(device.address, status)
+            CrashGuard.runGuarded(TAG, "gattCallback.onNotificationSent") {
+                engine.onNotificationSent(device.address, status)
+            }
         }
     }
 
@@ -1702,24 +1829,29 @@ class BleGattBridgeServer(
 
     @SuppressLint("MissingPermission")
     fun reopenGattServer() {
-        stopBleAdvertising()
-        engine.resetOnGattReopen()
-        mainHandler.removeCallbacksAndMessages(null)
-        synchronized(timerHandles) {
-            timerHandles.clear()
-        }
-        try {
-            if (hasConnectPermission()) {
-                gattServer?.close()
+        CrashGuard.runGuarded(TAG, "reopenGattServer") {
+            BridgeLogStore.i(TAG, "Reopening GATT server")
+            stopBleAdvertising()
+            engine.resetOnGattReopen()
+            mainHandler.removeCallbacksAndMessages(null)
+            synchronized(timerHandles) {
+                timerHandles.clear()
             }
-        } catch (_: SecurityException) {
-        } catch (_: RuntimeException) {
+            try {
+                if (hasConnectPermission()) {
+                    gattServer?.close()
+                }
+            } catch (t: SecurityException) {
+                BridgeLogStore.w(TAG, "reopenGattServer close SecurityException", t)
+            } catch (t: RuntimeException) {
+                BridgeLogStore.w(TAG, "reopenGattServer close RuntimeException", t)
+            }
+            gattServer = null
+            controlChar = null
+            audioChar = null
+            deviceMap.clear()
+            start()
         }
-        gattServer = null
-        controlChar = null
-        audioChar = null
-        deviceMap.clear()
-        start()
     }
 
     fun refreshAdvertising() {
@@ -1821,6 +1953,7 @@ class BleGattBridgeServer(
     }
 
     companion object {
+        private const val TAG = "BleGattBridgeServer"
         val SERVICE_UUID: UUID = BleBridgeGattEngine.SERVICE_UUID
         val CONTROL_CHAR_UUID: UUID = BleBridgeGattEngine.CONTROL_CHAR_UUID
         val AUDIO_CHAR_UUID: UUID = BleBridgeGattEngine.AUDIO_CHAR_UUID
