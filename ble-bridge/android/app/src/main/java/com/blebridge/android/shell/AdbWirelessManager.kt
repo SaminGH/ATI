@@ -6,15 +6,19 @@ import android.net.nsd.NsdServiceInfo
 import android.net.ssl.SSLSockets
 import android.os.Build
 import android.util.Base64
-import android.util.Log
+import com.blebridge.android.logging.BridgeLogStore
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.math.BigInteger
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.KeyFactory
@@ -30,6 +34,7 @@ import java.security.cert.X509Certificate
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.PKCS8EncodedKeySpec
 import java.text.SimpleDateFormat
+import java.util.ArrayDeque
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -47,7 +52,6 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509ExtendedKeyManager
 import javax.net.ssl.X509TrustManager
-import java.net.InetAddress
 
 /**
  * Pure JVM implementation of Edwards25519 SPAKE2+, ADB HKDF/AES-128-GCM PeerInfo framing,
@@ -101,8 +105,16 @@ object AdbSpake2Plus {
 
     /** Normalizes and strictly validates a 6-digit Wireless Debugging pairing code. */
     fun normalizePairingCode(raw: String): String? {
-        val digits = raw.filter { it.isDigit() }
-        return if (digits.length == 6) digits else null
+        if (raw.isEmpty()) return null
+        val digits = StringBuilder(6)
+        for (ch in raw) {
+            when {
+                ch in '0'..'9' -> digits.append(ch)
+                ch == ' ' || ch == '-' -> Unit
+                else -> return null
+            }
+        }
+        return if (digits.length == 6) digits.toString() else null
     }
 
     fun pointAdd(p1: EdPoint, p2: EdPoint): EdPoint {
@@ -283,7 +295,10 @@ object AdbSpake2Plus {
         return cipher.doFinal(ciphertext)
     }
 
-    fun buildPeerInfo(pubKey: PublicKey, deviceLabel: String = "BleBridge@${Build.MODEL}"): ByteArray {
+    fun buildPeerInfo(
+        pubKey: PublicKey,
+        deviceLabel: String = "BleBridge@${(Build.MODEL ?: "Android").ifBlank { "Android" }}",
+    ): ByteArray {
         val out = ByteArray(PEER_INFO_BYTES)
         out[0] = 0x00 // ADB_RSA_PUB_KEY
         val adbPub524 = encodeAdbRsaPublicKey(pubKey as RSAPublicKey)
@@ -359,142 +374,166 @@ class AdbWirelessManager(private val context: Context) {
         val message: String,
     )
 
+    private val operationLock = Any()
+
     private val adbDir: File by lazy {
         File(context.noBackupFilesDir, "adb").apply { mkdirs() }
     }
 
     fun pairWithCode(rawCode: String, explicitPort: Int? = null): PairingResult {
-        val code = AdbSpake2Plus.normalizePairingCode(rawCode)
-            ?: return PairingResult(false, "Pairing code must be 6 digits")
-        val port = explicitPort ?: discoverNsdPort(AdbSpake2Plus.SERVICE_PAIRING, 10_000L)
-            ?: return PairingResult(false, "Wireless debugging pairing service not found on localhost")
+        BridgeLogStore.i(TAG, "Starting ADB wireless pairing (explicitPort=${explicitPort ?: "nsd"})")
+        synchronized(operationLock) {
+            return executePairingPipeline(
+                rawCode = rawCode,
+                explicitPort = explicitPort,
+                portResolver = { discoverNsdPort(AdbSpake2Plus.SERVICE_PAIRING, 10_000L) },
+                identityLoader = { loadOrCreateClientIdentity() },
+                tlsFactory = { kp, cert -> buildTls13ContextForIdentity(kp, cert) },
+                transportPairing = { port, keyPair, sslContext, code ->
+                    pairOverLoopbackTls(port, keyPair, sslContext, code)
+                },
+                onPairedSuccess = { persistPairedState(true) },
+            )
+        }
+    }
 
-        val keyPairAndCert = loadOrCreateClientIdentity()
-        val sslContext = buildTls13Context(keyPairAndCert.first, keyPairAndCert.second)
+    private fun pairOverLoopbackTls(
+        port: Int,
+        keyPair: KeyPair,
+        sslContext: SSLContext,
+        code: String,
+    ): PairingResult {
+        val loopback = InetAddress.getLoopbackAddress()
+        Socket().use { rawSocket ->
+            rawSocket.soTimeout = AdbSpake2Plus.SO_TIMEOUT_MS
+            rawSocket.tcpNoDelay = true
+            rawSocket.connect(InetSocketAddress(loopback, port), 5_000)
 
-        return try {
-            Socket().use { rawSocket ->
-                rawSocket.soTimeout = AdbSpake2Plus.SO_TIMEOUT_MS
-                rawSocket.tcpNoDelay = true
-                rawSocket.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 5_000)
+            val sslSocket = sslContext.socketFactory.createSocket(
+                rawSocket,
+                "127.0.0.1",
+                port,
+                true,
+            ) as SSLSocket
+            return sslSocket.use { tls ->
+                tls.soTimeout = AdbSpake2Plus.SO_TIMEOUT_MS
+                tls.enabledProtocols = arrayOf("TLSv1.3")
+                BridgeLogStore.d(TAG, "Starting TLSv1.3 pairing handshake on loopback port=$port")
+                tls.startHandshake()
+                BridgeLogStore.d(TAG, "TLSv1.3 pairing handshake completed on port=$port")
 
-                val sslSocket = sslContext.socketFactory.createSocket(
-                    rawSocket,
-                    "127.0.0.1",
-                    port,
-                    true,
-                ) as SSLSocket
-                sslSocket.use { tls ->
-                    tls.soTimeout = AdbSpake2Plus.SO_TIMEOUT_MS
-                    tls.enabledProtocols = arrayOf("TLSv1.3")
-                    tls.startHandshake()
-
-                    val ekm = SSLSockets.exportKeyingMaterial(
-                        tls,
-                        AdbSpake2Plus.TLS_EXPORTER_LABEL,
-                        null,
-                        AdbSpake2Plus.TLS_EXPORTER_LEN,
-                    ) ?: return PairingResult(false, "TLSv1.3 exporter unavailable")
-
-                    val passwordBytes = code.toByteArray(Charsets.UTF_8) + ekm
-                    val spake = AdbSpake2Plus.Spake2Party(isClient = true, passwordBytes = passwordBytes)
-                    val clientMsg = spake.generatePublicMessage()
-
-                    val dataOut = DataOutputStream(tls.outputStream)
-                    val dataIn = DataInputStream(tls.inputStream)
-
-                    AdbSpake2Plus.writePairingPacket(dataOut, 0x00, clientMsg)
-                    val serverMsg = AdbSpake2Plus.readPairingPacket(dataIn, 0x00)
-                    val sharedSecret = spake.processPeerMessage(serverMsg)
-                        ?: return PairingResult(false, "Invalid SPAKE2+ point from ADB daemon")
-
-                    val aesKey = AdbSpake2Plus.deriveAes128GcmKey(sharedSecret)
-                    val peerInfoPlain = AdbSpake2Plus.buildPeerInfo(keyPairAndCert.first.public)
-                    AdbSpake2Plus.writePairingPacket(
-                        dataOut,
-                        0x01,
-                        AdbSpake2Plus.encryptPeerInfo(aesKey, 0L, peerInfoPlain),
-                    )
-                    val peerReplyEnc = AdbSpake2Plus.readPairingPacket(dataIn, 0x01)
-                    val peerReplyPlain = try {
-                        AdbSpake2Plus.decryptPeerInfo(aesKey, 1L, peerReplyEnc)
-                    } catch (_: Throwable) {
-                        return PairingResult(false, "Wrong pairing code")
-                    }
-                    if (peerReplyPlain.size != AdbSpake2Plus.PEER_INFO_BYTES) {
-                        return PairingResult(false, "Malformed ADB peer info")
-                    }
-                    persistPairedState(true)
-                    PairingResult(true, "ADB wireless paired on port $port")
+                if (!SSLSockets.isSupportedSocket(tls)) {
+                    BridgeLogStore.e(TAG, "TLS socket does not support keying material export")
+                    return@use PairingResult(false, "TLSv1.3 exporter unsupported on this device")
                 }
+
+                val ekm = SSLSockets.exportKeyingMaterial(
+                    tls,
+                    AdbSpake2Plus.TLS_EXPORTER_LABEL,
+                    null,
+                    AdbSpake2Plus.TLS_EXPORTER_LEN,
+                ) ?: run {
+                    BridgeLogStore.e(TAG, "TLSv1.3 exporter returned null on port=$port")
+                    return@use PairingResult(false, "TLSv1.3 exporter unavailable")
+                }
+
+                val passwordBytes = code.toByteArray(Charsets.UTF_8) + ekm
+                val spake = AdbSpake2Plus.Spake2Party(isClient = true, passwordBytes = passwordBytes)
+                val clientMsg = spake.generatePublicMessage()
+
+                val dataOut = DataOutputStream(tls.outputStream)
+                val dataIn = DataInputStream(tls.inputStream)
+
+                AdbSpake2Plus.writePairingPacket(dataOut, 0x00, clientMsg)
+                val serverMsg = AdbSpake2Plus.readPairingPacket(dataIn, 0x00)
+                val sharedSecret = spake.processPeerMessage(serverMsg) ?: run {
+                    BridgeLogStore.w(TAG, "Invalid SPAKE2+ point from ADB daemon on port=$port")
+                    return@use PairingResult(false, "Invalid SPAKE2+ point from ADB daemon")
+                }
+
+                val aesKey = AdbSpake2Plus.deriveAes128GcmKey(sharedSecret)
+                val peerInfoPlain = AdbSpake2Plus.buildPeerInfo(keyPair.public)
+                AdbSpake2Plus.writePairingPacket(
+                    dataOut,
+                    0x01,
+                    AdbSpake2Plus.encryptPeerInfo(aesKey, 0L, peerInfoPlain),
+                )
+                val peerReplyEnc = AdbSpake2Plus.readPairingPacket(dataIn, 0x01)
+                val peerReplyPlain = try {
+                    AdbSpake2Plus.decryptPeerInfo(aesKey, 1L, peerReplyEnc)
+                } catch (t: Throwable) {
+                    BridgeLogStore.w(TAG, "Pairing PeerInfo decryption rejected (wrong pairing code or key mismatch)")
+                    return@use PairingResult(false, "Wrong pairing code")
+                }
+                if (peerReplyPlain.size != AdbSpake2Plus.PEER_INFO_BYTES) {
+                    BridgeLogStore.w(TAG, "Malformed ADB peer info length=${peerReplyPlain.size}")
+                    return@use PairingResult(false, "Malformed ADB peer info")
+                }
+                PairingResult(true, "ADB wireless paired on port $port")
             }
-        } catch (t: Throwable) {
-            PairingResult(false, t.message ?: t.javaClass.simpleName)
         }
     }
 
     /** Connects to `_adb-tls-connect._tcp` on loopback and starts [ShellMain] via `app_process`. */
     fun launchShellService(explicitPort: Int? = null): Boolean {
-        val port = explicitPort
-            ?: discoverNsdPort(AdbSpake2Plus.SERVICE_CONNECT, 6_000L)
-            ?: return false
+        if (!validateExplicitPort(explicitPort)) {
+            BridgeLogStore.w(TAG, "Rejected out-of-range shell port: $explicitPort")
+            return false
+        }
+        synchronized(operationLock) {
+            val port = explicitPort ?: discoverNsdPort(AdbSpake2Plus.SERVICE_CONNECT, 6_000L)
+                ?: run {
+                    BridgeLogStore.w(TAG, "ADB connect service not found on localhost")
+                    return false
+                }
 
-        val token = ensureShellToken()
-        val cmd = buildShellLaunchCommand(context.packageName, token)
-        val (keyPair, cert) = loadOrCreateClientIdentity()
-        val sslContext = buildTls13Context(keyPair, cert)
+            var tlsSocket: SSLSocket? = null
+            return try {
+                BridgeLogStore.i(TAG, "Launching ADB shell service on loopback port=$port")
+                val token = ensureShellToken()
+                val cmd = buildShellLaunchCommand(context.packageName, token)
+                val (keyPair, cert) = loadOrCreateClientIdentity()
+                val sslContext = buildTls13ContextForIdentity(keyPair, cert)
 
-        return try {
-            Socket().use { tcp ->
-                tcp.soTimeout = AdbSpake2Plus.SO_TIMEOUT_MS
-                tcp.tcpNoDelay = true
-                tcp.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 5_000)
+                Socket().use { tcp ->
+                    tcp.soTimeout = AdbSpake2Plus.SO_TIMEOUT_MS
+                    tcp.tcpNoDelay = true
+                    tcp.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 5_000)
 
-                val out = DataOutputStream(tcp.getOutputStream())
-                val inp = DataInputStream(tcp.getInputStream())
-                sendAdbPacket(out, CMD_CNXN, ADB_VERSION, MAX_ADB_PAYLOAD, "host::\u0000".toByteArray(Charsets.US_ASCII))
-
-                var curOut = out
-                var curIn = inp
-                var localId = 1
-
-                while (true) {
-                    val pkt = readAdbPacket(curIn)
-                    when (pkt.cmd) {
-                        CMD_STLS -> {
-                            sendAdbPacket(curOut, CMD_STLS, 0x01000000, 0, ByteArray(0))
-                            val tlsSocket = sslContext.socketFactory.createSocket(
+                    val out = DataOutputStream(tcp.getOutputStream())
+                    val inp = DataInputStream(tcp.getInputStream())
+                    executeAdbShellSession(
+                        inp = inp,
+                        out = out,
+                        localId = 1,
+                        cmd = cmd,
+                        signToken = { payload -> signAdbToken(keyPair.private, payload) },
+                        upgradeTls = {
+                            val upgraded = sslContext.socketFactory.createSocket(
                                 tcp,
                                 "127.0.0.1",
                                 port,
                                 true,
                             ) as SSLSocket
-                            tlsSocket.soTimeout = AdbSpake2Plus.SO_TIMEOUT_MS
-                            tlsSocket.enabledProtocols = arrayOf("TLSv1.3")
-                            tlsSocket.startHandshake()
-                            curOut = DataOutputStream(tlsSocket.outputStream)
-                            curIn = DataInputStream(tlsSocket.inputStream)
-                        }
-                        CMD_AUTH -> {
-                            if (pkt.arg0 == 1) {
-                                val sig = signAdbToken(keyPair.private, pkt.payload)
-                                sendAdbPacket(curOut, CMD_AUTH, 2, 0, sig)
-                            }
-                        }
-                        CMD_CNXN -> {
-                            val openArg = "shell:$cmd\u0000".toByteArray(Charsets.UTF_8)
-                            sendAdbPacket(curOut, CMD_OPEN, localId, 0, openArg)
-                            return@use true
-                        }
-                        else -> return@use false
-                    }
+                            tlsSocket = upgraded
+                            upgraded.soTimeout = AdbSpake2Plus.SO_TIMEOUT_MS
+                            upgraded.enabledProtocols = arrayOf("TLSv1.3")
+                            BridgeLogStore.d(TAG, "Starting TLSv1.3 ADB connect handshake on loopback port=$port")
+                            upgraded.startHandshake()
+                            BridgeLogStore.d(TAG, "TLSv1.3 ADB connect handshake completed on port=$port")
+                            DataInputStream(upgraded.inputStream) to DataOutputStream(upgraded.outputStream)
+                        },
+                    )
                 }
-                @Suppress("UNREACHABLE_CODE")
+            } catch (t: Throwable) {
+                BridgeLogStore.w(TAG, "launchShellService failed on port=$port: ${t.message ?: t.javaClass.simpleName}", t)
                 false
+            } finally {
+                try {
+                    tlsSocket?.close()
+                } catch (_: Throwable) {
+                }
             }
-        } catch (t: Throwable) {
-            Log.w(TAG, "launchShellService failed: ${t.message}")
-            false
         }
     }
 
@@ -508,6 +547,7 @@ class AdbWirelessManager(private val context: Context) {
             .edit()
             .putBoolean(KEY_ADB_PAIRED, paired)
             .apply()
+        BridgeLogStore.i(TAG, "Persisted ADB paired state: paired=$paired")
     }
 
     fun ensureShellToken(): String {
@@ -520,163 +560,158 @@ class AdbWirelessManager(private val context: Context) {
         return token
     }
 
-    @Suppress("DEPRECATION")
     private fun discoverNsdPort(serviceType: String, timeoutMs: Long): Int? {
-        val nsd = context.getSystemService(NsdManager::class.java) ?: return null
+        synchronized(operationLock) {
+            return discoverNsdPortLocked(serviceType, timeoutMs)
+        }
+    }
+
+    private fun discoverNsdPortLocked(serviceType: String, timeoutMs: Long): Int? {
+        val nsd = context.getSystemService(NsdManager::class.java) ?: run {
+            BridgeLogStore.w(TAG, "NsdManager service unavailable")
+            return null
+        }
         val portHolder = AtomicInteger(-1)
         val latch = CountDownLatch(1)
+        val queue = NsdResolveQueue<NsdServiceInfo>()
+        val nsdLock = Any()
+
+        fun resolveCandidate(initialCandidate: NsdServiceInfo?) {
+            var next: NsdServiceInfo? = initialCandidate
+            while (next != null) {
+                val candidate = next
+                next = null
+                try {
+                    @Suppress("DEPRECATION")
+                    nsd.resolveService(
+                        candidate,
+                        object : NsdManager.ResolveListener {
+                            override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                                BridgeLogStore.w(
+                                    TAG,
+                                    "NSD resolve failed for ${serviceInfo.serviceName} ($serviceType) errorCode=$errorCode",
+                                )
+                                val following = synchronized(nsdLock) { queue.onResolveFailed() }
+                                resolveCandidate(following)
+                            }
+
+                            override fun onServiceResolved(resolved: NsdServiceInfo) {
+                                val addrs = extractResolvedAddresses(resolved)
+                                val accepted = isAcceptableResolvedService(resolved.port, addrs)
+                                if (accepted) {
+                                    synchronized(nsdLock) { queue.onCandidateEvaluated(true) }
+                                    portHolder.compareAndSet(-1, resolved.port)
+                                    BridgeLogStore.i(
+                                        TAG,
+                                        "NSD resolved $serviceType on local port=${resolved.port}",
+                                    )
+                                    latch.countDown()
+                                } else {
+                                    BridgeLogStore.w(
+                                        TAG,
+                                        "Rejected NSD candidate $serviceType port=${resolved.port} hostCount=${addrs.size}",
+                                    )
+                                    val following = synchronized(nsdLock) { queue.onCandidateEvaluated(false) }
+                                    resolveCandidate(following)
+                                }
+                            }
+                        },
+                    )
+                } catch (t: Throwable) {
+                    BridgeLogStore.w(
+                        TAG,
+                        "NSD resolveService threw for ${candidate.serviceName}: ${t.message ?: t.javaClass.simpleName}",
+                    )
+                    next = synchronized(nsdLock) { queue.onResolveFailed() }
+                }
+            }
+        }
+
         val discoveryListener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(regType: String) {}
-            override fun onDiscoveryStopped(serviceType: String) {}
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+            override fun onDiscoveryStarted(regType: String) {
+                val keepActive = synchronized(nsdLock) { queue.markDiscoveryStarted() }
+                if (!keepActive) {
+                    BridgeLogStore.d(TAG, "NSD discovery started after exit for $regType; stopping immediately")
+                    try {
+                        nsd.stopServiceDiscovery(this)
+                    } catch (t: Throwable) {
+                        BridgeLogStore.w(TAG, "Post-timeout NSD stopServiceDiscovery failed: ${t.message ?: t.javaClass.simpleName}")
+                    }
+                    return
+                }
+                BridgeLogStore.d(TAG, "NSD discovery started for $regType")
+            }
+
+            override fun onDiscoveryStopped(stoppedType: String) {
+                synchronized(nsdLock) { queue.markDiscoveryFailedOrStopped() }
+                BridgeLogStore.d(TAG, "NSD discovery stopped for $stoppedType")
+            }
+
+            override fun onStartDiscoveryFailed(failedType: String, errorCode: Int) {
+                synchronized(nsdLock) {
+                    queue.markDiscoveryFailedOrStopped()
+                    queue.markCompletedOrCancelled()
+                }
+                BridgeLogStore.w(TAG, "NSD startDiscovery failed for $failedType errorCode=$errorCode")
                 latch.countDown()
             }
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+
+            override fun onStopDiscoveryFailed(failedType: String, errorCode: Int) {
+                synchronized(nsdLock) { queue.markDiscoveryFailedOrStopped() }
+                BridgeLogStore.w(TAG, "NSD stopDiscovery failed for $failedType errorCode=$errorCode")
+            }
+
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
+
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                nsd.resolveService(
-                    serviceInfo,
-                    object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
-                        override fun onServiceResolved(resolved: NsdServiceInfo) {
-                            if (resolved.port > 0) {
-                                portHolder.compareAndSet(-1, resolved.port)
-                                latch.countDown()
-                            }
-                        }
-                    },
-                )
+                BridgeLogStore.d(TAG, "NSD service found: ${serviceInfo.serviceName} ($serviceType)")
+                val toResolve = synchronized(nsdLock) { queue.onCandidateFound(serviceInfo) }
+                if (toResolve != null) {
+                    resolveCandidate(toResolve)
+                }
             }
         }
+
         return try {
             nsd.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
-            latch.await(timeoutMs, TimeUnit.MILLISECONDS)
-            portHolder.get().takeIf { it > 0 }
-        } catch (_: Throwable) {
+            val completed = latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+            if (!completed) {
+                synchronized(nsdLock) { queue.markCompletedOrCancelled() }
+                BridgeLogStore.w(TAG, "NSD discovery timed out after ${timeoutMs}ms for $serviceType")
+            }
+            portHolder.get().takeIf { it in 1..65535 }
+        } catch (t: Throwable) {
+            synchronized(nsdLock) { queue.markCompletedOrCancelled() }
+            BridgeLogStore.w(TAG, "NSD discovery error for $serviceType: ${t.message ?: t.javaClass.simpleName}", t)
             null
         } finally {
-            try {
-                nsd.stopServiceDiscovery(discoveryListener)
-            } catch (_: Throwable) {
+            val shouldStop = synchronized(nsdLock) {
+                queue.markCompletedOrCancelled()
+                queue.consumeShouldStopDiscovery()
+            }
+            if (shouldStop) {
+                try {
+                    nsd.stopServiceDiscovery(discoveryListener)
+                } catch (t: Throwable) {
+                    BridgeLogStore.w(TAG, "NSD stopServiceDiscovery failed: ${t.message ?: t.javaClass.simpleName}")
+                }
             }
         }
     }
 
-    private fun loadOrCreateClientIdentity(): Pair<KeyPair, X509Certificate> {
-        val keyFile = File(adbDir, "key.pk8")
-        val certFile = File(adbDir, "cert.der")
-        if (keyFile.isFile && certFile.isFile) {
-            try {
-                val kf = KeyFactory.getInstance("RSA")
-                val priv = kf.generatePrivate(PKCS8EncodedKeySpec(keyFile.readBytes()))
-                val cf = CertificateFactory.getInstance("X.509")
-                val cert = cf.generateCertificate(certFile.inputStream()) as X509Certificate
-                val kp = KeyPair(cert.publicKey, priv)
-                return kp to cert
-            } catch (_: Throwable) {
+    private fun extractResolvedAddresses(resolved: NsdServiceInfo): List<InetAddress> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val addrs = resolved.hostAddresses
+            if (addrs.isNotEmpty()) {
+                return addrs
             }
         }
-        val gen = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
-        val kp = gen.generateKeyPair()
-        val certDer = generateSelfSignedCertDer(kp)
-        val cert = CertificateFactory.getInstance("X.509").generateCertificate(certDer.inputStream()) as X509Certificate
-        keyFile.writeBytes(kp.private.encoded)
-        certFile.writeBytes(certDer)
-        return kp to cert
+        @Suppress("DEPRECATION")
+        return listOfNotNull(resolved.host)
     }
 
-    private fun generateSelfSignedCertDer(kp: KeyPair): ByteArray {
-        val now = System.currentTimeMillis()
-        val notBefore = now - TimeUnit.DAYS.toMillis(1)
-        val notAfter = now + TimeUnit.DAYS.toMillis(365L * 20L)
-        val serial = derInteger(BigInteger(64, SecureRandom()).abs().add(BigInteger.ONE).toByteArray())
-        val sigAlg = derSequence(
-            byteArrayOf(0x06, 0x09, 0x2A, 0x86.toByte(), 0x48, 0x86.toByte(), 0xF7.toByte(), 0x0D, 0x01, 0x01, 0x0B, 0x05, 0x00),
-        )
-        val cnAttr = derTlv(
-            0x31,
-            derSequence(
-                derTlv(0x06, byteArrayOf(0x55, 0x04, 0x03)) +
-                    derTlv(0x0C, "BleBridge".toByteArray(Charsets.UTF_8)),
-            ),
-        )
-        val name = derSequence(cnAttr)
-        val validity = derSequence(derUtcTime(notBefore) + derUtcTime(notAfter))
-        val spki = kp.public.encoded
-        val tbs = derSequence(
-            derTlv(0xA0, derInteger(byteArrayOf(0x02))) +
-                serial +
-                sigAlg +
-                name +
-                validity +
-                name +
-                spki,
-        )
-        val sig = Signature.getInstance("SHA256withRSA").run {
-            initSign(kp.private)
-            update(tbs)
-            sign()
-        }
-        val sigBitString = derTlv(0x03, byteArrayOf(0x00) + sig)
-        return derSequence(tbs + sigAlg + sigBitString)
-    }
-
-    private fun derUtcTime(ms: Long): ByteArray {
-        val fmt = SimpleDateFormat("yyMMddHHmmss'Z'", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-        return derTlv(0x17, fmt.format(Date(ms)).toByteArray(Charsets.US_ASCII))
-    }
-
-    private fun derInteger(positiveBytes: ByteArray): ByteArray {
-        val padded = if ((positiveBytes[0].toInt() and 0x80) != 0) byteArrayOf(0x00) + positiveBytes else positiveBytes
-        return derTlv(0x02, padded)
-    }
-
-    private fun derSequence(content: ByteArray): ByteArray = derTlv(0x30, content)
-
-    private fun derTlv(tag: Int, content: ByteArray): ByteArray {
-        val out = ByteArrayOutputStream()
-        out.write(tag)
-        val len = content.size
-        when {
-            len < 128 -> out.write(len)
-            len < 256 -> {
-                out.write(0x81)
-                out.write(len)
-            }
-            else -> {
-                out.write(0x82)
-                out.write(len shr 8)
-                out.write(len and 0xFF)
-            }
-        }
-        out.write(content)
-        return out.toByteArray()
-    }
-
-    private fun buildTls13Context(kp: KeyPair, cert: X509Certificate): SSLContext {
-        val km = object : X509ExtendedKeyManager() {
-            override fun getClientAliases(keyType: String?, issuers: Array<out java.security.Principal>?): Array<String> =
-                arrayOf("adb")
-            override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out java.security.Principal>?, socket: Socket?): String =
-                "adb"
-            override fun chooseEngineClientAlias(keyType: Array<out String>?, issuers: Array<out java.security.Principal>?, engine: SSLEngine?): String =
-                "adb"
-            override fun getServerAliases(keyType: String?, issuers: Array<out java.security.Principal>?): Array<String>? = null
-            override fun chooseServerAlias(keyType: String?, issuers: Array<out java.security.Principal>?, socket: Socket?): String? = null
-            override fun getCertificateChain(alias: String?): Array<X509Certificate> = arrayOf(cert)
-            override fun getPrivateKey(alias: String?): PrivateKey = kp.private
-        }
-        val tm = object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-        }
-        return SSLContext.getInstance("TLSv1.3").apply {
-            init(arrayOf<KeyManager>(km), arrayOf<TrustManager>(tm), SecureRandom())
-        }
-    }
+    private fun loadOrCreateClientIdentity(): Pair<KeyPair, X509Certificate> =
+        loadOrCreateClientIdentityInDir(adbDir)
 
     private fun signAdbToken(privateKey: PrivateKey, token: ByteArray): ByteArray {
         val digestInfoPrefix = byteArrayOf(
@@ -691,57 +726,452 @@ class AdbWirelessManager(private val context: Context) {
         }
     }
 
-    private data class AdbPacket(val cmd: Int, val arg0: Int, val arg1: Int, val payload: ByteArray)
+    internal data class AdbPacket(val cmd: Int, val arg0: Int, val arg1: Int, val payload: ByteArray)
 
-    private fun sendAdbPacket(out: DataOutputStream, cmd: Int, arg0: Int, arg1: Int, payload: ByteArray) {
-        var crc = 0
-        for (b in payload) {
-            crc += (b.toInt() and 0xFF)
-        }
-        val hdr = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(cmd)
-            .putInt(arg0)
-            .putInt(arg1)
-            .putInt(payload.size)
-            .putInt(crc)
-            .putInt(cmd.inv())
-            .array()
-        out.write(hdr)
-        if (payload.isNotEmpty()) {
-            out.write(payload)
-        }
-        out.flush()
-    }
+    internal class NsdResolveQueue<T> {
+        private var discoveryStarted = false
+        private var completed = false
+        private var inFlight = false
+        private val pending = ArrayDeque<T>()
 
-    private fun readAdbPacket(inp: DataInputStream): AdbPacket {
-        val hdrBytes = ByteArray(24)
-        inp.readFully(hdrBytes)
-        val hdr = ByteBuffer.wrap(hdrBytes).order(ByteOrder.LITTLE_ENDIAN)
-        val cmd = hdr.int
-        val arg0 = hdr.int
-        val arg1 = hdr.int
-        val dataLen = hdr.int
-        hdr.int // crc
-        hdr.int // magic
-        if (dataLen < 0 || dataLen > MAX_ADB_PAYLOAD) {
-            throw IOException("Invalid ADB payload size: $dataLen")
+        fun markDiscoveryStarted(): Boolean {
+            if (completed) {
+                discoveryStarted = false
+                return false
+            }
+            discoveryStarted = true
+            return true
         }
-        val payload = ByteArray(dataLen)
-        if (dataLen > 0) {
-            inp.readFully(payload)
+
+        fun markDiscoveryFailedOrStopped() {
+            discoveryStarted = false
         }
-        return AdbPacket(cmd, arg0, arg1, payload)
+
+        fun markCompletedOrCancelled() {
+            completed = true
+            inFlight = false
+            pending.clear()
+        }
+
+        fun consumeShouldStopDiscovery(): Boolean {
+            val shouldStop = discoveryStarted
+            discoveryStarted = false
+            return shouldStop
+        }
+
+        fun onCandidateFound(candidate: T): T? {
+            if (completed) return null
+            if (!inFlight) {
+                inFlight = true
+                return candidate
+            }
+            pending.addLast(candidate)
+            return null
+        }
+
+        fun onResolveFailed(): T? {
+            inFlight = false
+            if (completed) return null
+            val next = pending.pollFirst() ?: return null
+            inFlight = true
+            return next
+        }
+
+        fun onCandidateEvaluated(accepted: Boolean): T? {
+            if (accepted) {
+                completed = true
+                inFlight = false
+                pending.clear()
+                return null
+            }
+            inFlight = false
+            if (completed) return null
+            val next = pending.pollFirst() ?: return null
+            inFlight = true
+            return next
+        }
+
+        fun isCompleted(): Boolean = completed
+        fun isInFlight(): Boolean = inFlight
+        fun pendingCount(): Int = pending.size
     }
 
     companion object {
         private const val TAG = "AdbWirelessManager"
         private const val KEY_ADB_PAIRED = "adb_paired"
-        private const val CMD_CNXN = 0x4E584E43
-        private const val CMD_AUTH = 0x48545541
-        private const val CMD_OPEN = 0x4E45504F
-        private const val CMD_STLS = 0x534C5453
-        private const val ADB_VERSION = 0x01000001
-        private const val MAX_ADB_PAYLOAD = 1024 * 1024
+        internal const val CMD_CNXN = 0x4E584E43
+        internal const val CMD_AUTH = 0x48545541
+        internal const val CMD_OPEN = 0x4E45504F
+        internal const val CMD_OKAY = 0x59414B4F
+        internal const val CMD_WRTE = 0x45545257
+        internal const val CMD_CLSE = 0x45534C43
+        internal const val CMD_STLS = 0x534C5453
+        internal const val ADB_VERSION = 0x01000001
+        internal const val MAX_ADB_PAYLOAD = 1024 * 1024
+
+        internal fun validateExplicitPort(explicitPort: Int?): Boolean =
+            explicitPort == null || explicitPort in 1..65535
+
+        internal fun isLocalInterfaceAddress(addr: InetAddress): Boolean {
+            if (addr.isLoopbackAddress) return true
+            return try {
+                val ifaces = NetworkInterface.getNetworkInterfaces() ?: return false
+                while (ifaces.hasMoreElements()) {
+                    val iface = ifaces.nextElement()
+                    val addrs = iface.inetAddresses
+                    while (addrs.hasMoreElements()) {
+                        val ifaceAddr = addrs.nextElement()
+                        if (ifaceAddr.address.contentEquals(addr.address)) {
+                            return true
+                        }
+                    }
+                }
+                false
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        internal fun isAcceptableResolvedService(
+            port: Int,
+            addresses: List<InetAddress>,
+            isLocalInterface: (InetAddress) -> Boolean = ::isLocalInterfaceAddress,
+        ): Boolean {
+            if (port !in 1..65535) return false
+            if (addresses.isNotEmpty() && addresses.none { it.isLoopbackAddress || isLocalInterface(it) }) {
+                return false
+            }
+            return true
+        }
+
+        internal fun executePairingPipeline(
+            rawCode: String,
+            explicitPort: Int?,
+            portResolver: () -> Int?,
+            identityLoader: () -> Pair<KeyPair, X509Certificate>,
+            tlsFactory: (KeyPair, X509Certificate) -> SSLContext,
+            transportPairing: (Int, KeyPair, SSLContext, String) -> PairingResult,
+            onPairedSuccess: () -> Unit = {},
+        ): PairingResult {
+            val code = AdbSpake2Plus.normalizePairingCode(rawCode) ?: run {
+                BridgeLogStore.w(TAG, "Rejected invalid 6-digit ADB pairing code format")
+                return PairingResult(false, "Pairing code must be 6 digits")
+            }
+            if (!validateExplicitPort(explicitPort)) {
+                BridgeLogStore.w(TAG, "Rejected out-of-range pairing port: $explicitPort")
+                return PairingResult(false, "Invalid port: $explicitPort (must be 1..65535)")
+            }
+            var resolvedPort: Int? = explicitPort
+            return try {
+                val port = explicitPort ?: portResolver() ?: run {
+                    BridgeLogStore.w(TAG, "Wireless debugging pairing service not found on localhost")
+                    return PairingResult(false, "Wireless debugging pairing service not found on localhost")
+                }
+                resolvedPort = port
+                val (keyPair, cert) = identityLoader()
+                val sslContext = tlsFactory(keyPair, cert)
+                val result = transportPairing(port, keyPair, sslContext, code)
+                if (result.success) {
+                    onPairedSuccess()
+                    BridgeLogStore.i(TAG, "ADB wireless paired on loopback port $port")
+                } else {
+                    BridgeLogStore.w(TAG, "ADB wireless pairing did not succeed on port=$port: ${result.message}")
+                }
+                result
+            } catch (t: Throwable) {
+                val detail = t.message ?: t.javaClass.simpleName
+                BridgeLogStore.e(TAG, "ADB pairing failed on port=${resolvedPort ?: "unresolved"}: $detail", t)
+                PairingResult(false, detail)
+            }
+        }
+
+        internal fun loadOrCreateClientIdentityInDir(dir: File): Pair<KeyPair, X509Certificate> {
+            if (!dir.exists() && !dir.mkdirs()) {
+                throw IOException("Unable to create ADB identity directory: ${dir.absolutePath}")
+            }
+            val keyFile = File(dir, "key.pk8")
+            val certFile = File(dir, "cert.der")
+            if (keyFile.isFile && certFile.isFile) {
+                try {
+                    val kf = KeyFactory.getInstance("RSA")
+                    val priv = kf.generatePrivate(PKCS8EncodedKeySpec(keyFile.readBytes()))
+                    val cf = CertificateFactory.getInstance("X.509")
+                    val cert = certFile.inputStream().use { cf.generateCertificate(it) } as X509Certificate
+                    if (cert.publicKey is RSAPublicKey) {
+                        val kp = KeyPair(cert.publicKey, priv)
+                        BridgeLogStore.d(TAG, "Loaded persisted ADB client RSA identity")
+                        return kp to cert
+                    }
+                    BridgeLogStore.w(TAG, "Persisted ADB certificate lacks RSA public key; regenerating identity")
+                } catch (t: Throwable) {
+                    BridgeLogStore.w(
+                        TAG,
+                        "Persisted ADB identity corrupt (${t.javaClass.simpleName}); regenerating identity",
+                    )
+                }
+            }
+            val gen = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
+            val kp = gen.generateKeyPair()
+            val certDer = generateSelfSignedCertDer(kp)
+            val cert = certDer.inputStream().use {
+                CertificateFactory.getInstance("X.509").generateCertificate(it)
+            } as X509Certificate
+            keyFile.writeBytes(kp.private.encoded)
+            certFile.writeBytes(certDer)
+            BridgeLogStore.i(TAG, "Generated new ADB client RSA-2048 identity")
+            return kp to cert
+        }
+
+        internal fun buildTls13ContextForIdentity(kp: KeyPair, cert: X509Certificate): SSLContext {
+            val km = object : X509ExtendedKeyManager() {
+                override fun getClientAliases(keyType: String?, issuers: Array<out java.security.Principal>?): Array<String> =
+                    arrayOf("adb")
+                override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out java.security.Principal>?, socket: Socket?): String =
+                    "adb"
+                override fun chooseEngineClientAlias(keyType: Array<out String>?, issuers: Array<out java.security.Principal>?, engine: SSLEngine?): String =
+                    "adb"
+                override fun getServerAliases(keyType: String?, issuers: Array<out java.security.Principal>?): Array<String>? = null
+                override fun chooseServerAlias(keyType: String?, issuers: Array<out java.security.Principal>?, socket: Socket?): String? = null
+                override fun getCertificateChain(alias: String?): Array<X509Certificate> = arrayOf(cert)
+                override fun getPrivateKey(alias: String?): PrivateKey = kp.private
+            }
+            val tm = object : X509TrustManager {
+                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+                override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+            }
+            return SSLContext.getInstance("TLSv1.3").apply {
+                init(arrayOf<KeyManager>(km), arrayOf<TrustManager>(tm), SecureRandom())
+            }
+        }
+
+        internal fun executeAdbShellSession(
+            inp: DataInputStream,
+            out: DataOutputStream,
+            localId: Int,
+            cmd: String,
+            signToken: (ByteArray) -> ByteArray,
+            upgradeTls: () -> Pair<DataInputStream, DataOutputStream>,
+            maxWaitMs: Long = 10_000L,
+        ): Boolean {
+            return try {
+                var curIn = inp
+                var curOut = out
+                var stlsUsed = false
+                var authCount = 0
+                var waitingForOpenAck = false
+                var openSentAtMs = 0L
+
+                sendAdbPacket(
+                    curOut,
+                    CMD_CNXN,
+                    ADB_VERSION,
+                    MAX_ADB_PAYLOAD,
+                    "host::\u0000".toByteArray(Charsets.US_ASCII),
+                )
+
+                var packets = 0
+                while (packets < 64) {
+                    if (waitingForOpenAck && System.currentTimeMillis() - openSentAtMs > maxWaitMs) {
+                        BridgeLogStore.w(TAG, "Timed out waiting for ADB CMD_OKAY after ${maxWaitMs}ms")
+                        return false
+                    }
+                    val pkt = readAdbPacket(curIn)
+                    packets++
+                    when (pkt.cmd) {
+                        CMD_STLS -> {
+                            if (stlsUsed) {
+                                BridgeLogStore.w(TAG, "Duplicate CMD_STLS rejected during ADB connect")
+                                return false
+                            }
+                            stlsUsed = true
+                            sendAdbPacket(curOut, CMD_STLS, 0x01000000, 0, ByteArray(0))
+                            val upgraded = upgradeTls()
+                            curIn = upgraded.first
+                            curOut = upgraded.second
+                        }
+                        CMD_AUTH -> {
+                            if (authCount >= 1 || pkt.arg0 != 1) {
+                                BridgeLogStore.w(
+                                    TAG,
+                                    "Unexpected or repeated CMD_AUTH (count=$authCount, arg0=${pkt.arg0})",
+                                )
+                                return false
+                            }
+                            authCount++
+                            val sig = signToken(pkt.payload)
+                            sendAdbPacket(curOut, CMD_AUTH, 2, 0, sig)
+                        }
+                        CMD_CNXN -> {
+                            if (waitingForOpenAck) {
+                                BridgeLogStore.w(TAG, "Unexpected duplicate CMD_CNXN while waiting for CMD_OKAY")
+                                return false
+                            }
+                            val openArg = "shell:$cmd\u0000".toByteArray(Charsets.UTF_8)
+                            sendAdbPacket(curOut, CMD_OPEN, localId, 0, openArg)
+                            waitingForOpenAck = true
+                            openSentAtMs = System.currentTimeMillis()
+                        }
+                        CMD_OKAY -> {
+                            if (waitingForOpenAck && (pkt.arg1 == localId || pkt.arg1 == 0)) {
+                                BridgeLogStore.i(TAG, "ADB shell CMD_OPEN acknowledged (remoteId=${pkt.arg0})")
+                                return true
+                            }
+                            BridgeLogStore.w(
+                                TAG,
+                                "Unexpected CMD_OKAY (waiting=$waitingForOpenAck arg1=${pkt.arg1})",
+                            )
+                            return false
+                        }
+                        CMD_WRTE -> {
+                            if (!waitingForOpenAck) {
+                                BridgeLogStore.w(TAG, "Unexpected CMD_WRTE before CMD_OPEN")
+                                return false
+                            }
+                            if (pkt.arg0 != 0) {
+                                sendAdbPacket(curOut, CMD_OKAY, localId, pkt.arg0, ByteArray(0))
+                            }
+                            BridgeLogStore.d(TAG, "ADB shell sent ${pkt.payload.size}B before CMD_OKAY")
+                        }
+                        CMD_CLSE -> {
+                            BridgeLogStore.w(
+                                TAG,
+                                "ADB daemon closed channel before CMD_OKAY (waitingForOpenAck=$waitingForOpenAck)",
+                            )
+                            return false
+                        }
+                        else -> {
+                            BridgeLogStore.w(TAG, "Unexpected ADB packet cmd=0x${pkt.cmd.toString(16)}")
+                            return false
+                        }
+                    }
+                }
+                BridgeLogStore.w(TAG, "ADB shell session exceeded packet cap without CMD_OKAY")
+                false
+            } catch (t: SocketTimeoutException) {
+                BridgeLogStore.w(TAG, "ADB shell session timed out: ${t.message ?: "SocketTimeoutException"}")
+                false
+            } catch (t: EOFException) {
+                BridgeLogStore.w(TAG, "ADB shell session EOF before CMD_OKAY")
+                false
+            } catch (t: Throwable) {
+                BridgeLogStore.w(TAG, "ADB shell session error: ${t.message ?: t.javaClass.simpleName}", t)
+                false
+            }
+        }
+
+        internal fun sendAdbPacket(out: DataOutputStream, cmd: Int, arg0: Int, arg1: Int, payload: ByteArray) {
+            var crc = 0
+            for (b in payload) {
+                crc += (b.toInt() and 0xFF)
+            }
+            val hdr = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(cmd)
+                .putInt(arg0)
+                .putInt(arg1)
+                .putInt(payload.size)
+                .putInt(crc)
+                .putInt(cmd.inv())
+                .array()
+            out.write(hdr)
+            if (payload.isNotEmpty()) {
+                out.write(payload)
+            }
+            out.flush()
+        }
+
+        internal fun readAdbPacket(inp: DataInputStream): AdbPacket {
+            val hdrBytes = ByteArray(24)
+            inp.readFully(hdrBytes)
+            val hdr = ByteBuffer.wrap(hdrBytes).order(ByteOrder.LITTLE_ENDIAN)
+            val cmd = hdr.int
+            val arg0 = hdr.int
+            val arg1 = hdr.int
+            val dataLen = hdr.int
+            hdr.int // crc
+            val magic = hdr.int
+            if (magic != cmd.inv()) {
+                throw IOException("ADB packet magic mismatch: cmd=0x${cmd.toString(16)} magic=0x${magic.toString(16)}")
+            }
+            if (dataLen < 0 || dataLen > MAX_ADB_PAYLOAD) {
+                throw IOException("Invalid ADB payload size: $dataLen")
+            }
+            val payload = ByteArray(dataLen)
+            if (dataLen > 0) {
+                inp.readFully(payload)
+            }
+            return AdbPacket(cmd, arg0, arg1, payload)
+        }
+
+        private fun generateSelfSignedCertDer(kp: KeyPair): ByteArray {
+            val now = System.currentTimeMillis()
+            val notBefore = now - TimeUnit.DAYS.toMillis(1)
+            val notAfter = now + TimeUnit.DAYS.toMillis(365L * 20L)
+            val serial = derInteger(BigInteger(64, SecureRandom()).abs().add(BigInteger.ONE).toByteArray())
+            val sigAlg = derSequence(
+                byteArrayOf(0x06, 0x09, 0x2A, 0x86.toByte(), 0x48, 0x86.toByte(), 0xF7.toByte(), 0x0D, 0x01, 0x01, 0x0B, 0x05, 0x00),
+            )
+            val cnAttr = derTlv(
+                0x31,
+                derSequence(
+                    derTlv(0x06, byteArrayOf(0x55, 0x04, 0x03)) +
+                        derTlv(0x0C, "BleBridge".toByteArray(Charsets.UTF_8)),
+                ),
+            )
+            val name = derSequence(cnAttr)
+            val validity = derSequence(derUtcTime(notBefore) + derUtcTime(notAfter))
+            val spki = kp.public.encoded
+            val tbs = derSequence(
+                derTlv(0xA0, derInteger(byteArrayOf(0x02))) +
+                    serial +
+                    sigAlg +
+                    name +
+                    validity +
+                    name +
+                    spki,
+            )
+            val sig = Signature.getInstance("SHA256withRSA").run {
+                initSign(kp.private)
+                update(tbs)
+                sign()
+            }
+            val sigBitString = derTlv(0x03, byteArrayOf(0x00) + sig)
+            return derSequence(tbs + sigAlg + sigBitString)
+        }
+
+        private fun derUtcTime(ms: Long): ByteArray {
+            val fmt = SimpleDateFormat("yyMMddHHmmss'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            return derTlv(0x17, fmt.format(Date(ms)).toByteArray(Charsets.US_ASCII))
+        }
+
+        private fun derInteger(positiveBytes: ByteArray): ByteArray {
+            val padded = if ((positiveBytes[0].toInt() and 0x80) != 0) byteArrayOf(0x00) + positiveBytes else positiveBytes
+            return derTlv(0x02, padded)
+        }
+
+        private fun derSequence(content: ByteArray): ByteArray = derTlv(0x30, content)
+
+        private fun derTlv(tag: Int, content: ByteArray): ByteArray {
+            val out = ByteArrayOutputStream()
+            out.write(tag)
+            val len = content.size
+            when {
+                len < 128 -> out.write(len)
+                len < 256 -> {
+                    out.write(0x81)
+                    out.write(len)
+                }
+                else -> {
+                    out.write(0x82)
+                    out.write(len shr 8)
+                    out.write(len and 0xFF)
+                }
+            }
+            out.write(content)
+            return out.toByteArray()
+        }
 
         fun buildShellLaunchCommand(packageName: String, token: String): String {
             return "P=\$(pm path $packageName | head -n 1 | cut -d: -f2); " +
