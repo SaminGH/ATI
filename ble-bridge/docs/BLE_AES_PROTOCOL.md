@@ -464,7 +464,7 @@ All messages below (except Pairing/Handshake/`frag`/`restart`) travel encrypted 
   - Error: `{"t":"contacts_err","err":"no contacts permission on the bridge"}`
 - **`add_contact` (iOS -> And, Ch 1):** `{"t":"add_contact","name":"<str>","to":"<num>"}` -> `{"t":"contacts_err","err":"cannot add contact (permission or empty)"}` on failure.
 - **`calls_req` (iOS -> And, Ch 1):** `{"t":"calls_req","v":"<16hex>"}`
-  - Unchanged: `{"t":"calls_same","v":"<16hex>"}` (Ch 2)
+  - Unchanged: `{"t":"calls_same","v":"<16hex>"}`
   - Changed (Ch 5 `"t":"xb"`, 40/page, Deflate `"z":1` eligible):
     `{"t":"calls","v":"<16hex>","pg":<i>,"pgs":<n>,"list":[{"id":"<str>","num":"<str>","type":<int>,"ts":<ms>,"dur":<sec>,"name":"<str>?"}]}`
   - Error: `{"t":"calls_err","err":"no call-log permission on the bridge"}`
