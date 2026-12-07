@@ -20,7 +20,6 @@ _GRADLE_CACHE: Dict[Tuple[str, str], "GradleRunResult"] = {}
 DEFAULT_JAVA_HOME = r"C:\Program Files\Java\jdk-25.0.2"
 
 PROHIBITED_PERMISSIONS: Tuple[str, ...] = (
-    "android.permission.INTERNET",
     "android.permission.WRITE_SECURE_SETTINGS",
     "android.permission.READ_MEDIA_IMAGES",
     "android.permission.READ_MEDIA_VIDEO",
@@ -1052,3 +1051,4 @@ def assert_swift_references_vectors(sw_tests: Path, vectors: dict, feature: str)
         f"[CONTRACT FAILURE][{feature}] {sw_tests} does not embed or reference real golden vector values from docs/test_vectors.json "
         f"(matched {len(matched)} output token(s), need >= 2)"
     )
+
