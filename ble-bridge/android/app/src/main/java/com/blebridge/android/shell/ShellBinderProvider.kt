@@ -8,8 +8,8 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.IBinder
-import android.os.Process
-import android.util.Log
+import com.blebridge.android.logging.BridgeLogStore
+import com.blebridge.android.logging.CrashGuard
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -18,34 +18,42 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 class ShellBinderProvider : ContentProvider() {
 
-    override fun onCreate(): Boolean = true
+    override fun onCreate(): Boolean {
+        return CrashGuard.runGuarded(TAG, "onCreate", fallback = true) {
+            context?.let { BridgeLogStore.init(it) }
+            BridgeLogStore.i(TAG, "ShellBinderProvider created")
+            true
+        }
+    }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
-        if (method != METHOD_ATTACH || extras == null) {
-            return null
-        }
-        val ctx = context ?: return null
-        val callingUid = Binder.getCallingUid()
-        if (callingUid != Process.SHELL_UID && callingUid != Process.ROOT_UID) {
-            Log.w(TAG, "Rejected shell attach from unauthorized uid=$callingUid")
-            return null
-        }
-
-        val presentedToken = extras.getString(EXTRA_TOKEN).orEmpty()
-        val expectedToken = expectedShellToken(ctx)
-        if (expectedToken.isEmpty() || !constantTimeEquals(presentedToken, expectedToken)) {
-            Log.w(TAG, "Shell process presented stale or invalid token")
-            return Bundle().apply {
-                putBoolean(EXTRA_STALE, true)
+        return CrashGuard.runGuarded(TAG, "call($method)", fallback = null) {
+            if (method != METHOD_ATTACH || extras == null) {
+                return@runGuarded null
             }
-        }
+            val ctx = context ?: return@runGuarded null
+            val callingUid = Binder.getCallingUid()
+            if (!isAuthorizedShellUid(callingUid)) {
+                BridgeLogStore.w(TAG, "Rejected shell attach from unauthorized uid=$callingUid")
+                return@runGuarded null
+            }
 
-        val rawBinder = extras.getBinder(EXTRA_BINDER) ?: return null
-        val iface = IShellAudioBridge.Stub.asInterface(rawBinder) ?: return null
-        onBinderAttached(rawBinder, iface)
+            val presentedToken = extras.getString(EXTRA_TOKEN).orEmpty()
+            val expectedToken = expectedShellToken(ctx)
+            if (!isTokenMatch(presentedToken, expectedToken)) {
+                BridgeLogStore.w(TAG, "Shell process presented stale or invalid token")
+                return@runGuarded Bundle().apply {
+                    putBoolean(EXTRA_STALE, true)
+                }
+            }
 
-        return Bundle().apply {
-            putBinder(EXTRA_CLIENT, clientAnchorBinder)
+            val rawBinder = extras.getBinder(EXTRA_BINDER) ?: return@runGuarded null
+            val iface = IShellAudioBridge.Stub.asInterface(rawBinder) ?: return@runGuarded null
+            onBinderAttached(rawBinder, iface)
+
+            Bundle().apply {
+                putBinder(EXTRA_CLIENT, clientAnchorBinder)
+            }
         }
     }
 
@@ -73,6 +81,7 @@ class ShellBinderProvider : ContentProvider() {
     companion object {
         private const val TAG = "ShellBinderProvider"
         const val SHELL_UID = 2000
+        const val ROOT_UID = 0
         const val METHOD_ATTACH = "attach"
         const val EXTRA_TOKEN = "token"
         const val EXTRA_BINDER = "binder"
@@ -81,11 +90,13 @@ class ShellBinderProvider : ContentProvider() {
         const val PREFS_SHELL = "blebridge_shell"
         const val KEY_SHELL_TOKEN = "shell_token"
 
+        private val binderLock = Any()
+
         @Volatile
         var activeBridge: IShellAudioBridge? = null
             private set
 
-        private val clientAnchorBinder = Binder()
+        private val clientAnchorBinder: Binder by lazy { Binder() }
         private val attachListeners = CopyOnWriteArrayList<(IShellAudioBridge?) -> Unit>()
 
         fun addAttachListener(listener: (IShellAudioBridge?) -> Unit) {
@@ -97,49 +108,90 @@ class ShellBinderProvider : ContentProvider() {
         }
 
         fun isBridgeAlive(): Boolean {
-            val binder = activeBridge?.asBinder() ?: return false
-            return binder.isBinderAlive && binder.pingBinder()
-        }
-
-        fun clearActiveBridge() {
-            activeBridge = null
-            for (listener in attachListeners) {
-                listener(null)
+            return CrashGuard.runGuarded(TAG, "isBridgeAlive", fallback = false) {
+                val binder = activeBridge?.asBinder() ?: return@runGuarded false
+                binder.isBinderAlive && binder.pingBinder()
             }
         }
 
+        fun clearActiveBridge() {
+            synchronized(binderLock) {
+                activeBridge = null
+            }
+            notifyAttachListenersGuarded(null)
+        }
+
         fun expectedShellToken(context: Context): String {
-            return context.getSharedPreferences(PREFS_SHELL, Context.MODE_PRIVATE)
-                .getString(KEY_SHELL_TOKEN, "")
-                .orEmpty()
+            return CrashGuard.runGuarded(TAG, "expectedShellToken", fallback = "") {
+                context.getSharedPreferences(PREFS_SHELL, Context.MODE_PRIVATE)
+                    .getString(KEY_SHELL_TOKEN, "")
+                    .orEmpty()
+            }
         }
 
         fun persistShellToken(context: Context, token: String) {
-            context.getSharedPreferences(PREFS_SHELL, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_SHELL_TOKEN, token)
-                .apply()
+            CrashGuard.runGuarded(TAG, "persistShellToken") {
+                context.getSharedPreferences(PREFS_SHELL, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_SHELL_TOKEN, token)
+                    .apply()
+            }
         }
 
-        private fun onBinderAttached(rawBinder: IBinder, iface: IShellAudioBridge) {
-            val currentBinder = activeBridge?.asBinder()
-            if (currentBinder !== rawBinder) {
-                activeBridge = iface
-                try {
-                    rawBinder.linkToDeath(
-                        IBinder.DeathRecipient {
-                            if (activeBridge?.asBinder() === rawBinder) {
-                                clearActiveBridge()
-                            }
-                        },
-                        0,
-                    )
-                } catch (_: Throwable) {
+        internal fun isAuthorizedShellUid(uid: Int): Boolean =
+            uid == SHELL_UID || uid == ROOT_UID
+
+        internal fun isTokenMatch(presented: String, expected: String): Boolean =
+            expected.isNotEmpty() && constantTimeEquals(presented, expected)
+
+        internal fun notifyAttachListenersGuarded(bridge: IShellAudioBridge?) {
+            for (listener in attachListeners) {
+                CrashGuard.runGuarded(TAG, "notifyAttachListener") {
+                    listener(bridge)
                 }
-                for (listener in attachListeners) {
-                    listener(iface)
+            }
+        }
+
+        internal fun onBinderAttached(rawBinder: IBinder, iface: IShellAudioBridge) {
+            val attached = synchronized(binderLock) {
+                val currentBinder = activeBridge?.asBinder()
+                if (currentBinder === rawBinder) {
+                    false
+                } else {
+                    activeBridge = iface
+                    try {
+                        rawBinder.linkToDeath(
+                            IBinder.DeathRecipient {
+                                CrashGuard.runGuarded(TAG, "deathRecipient.binderDied") {
+                                    val cleared = synchronized(binderLock) {
+                                        if (activeBridge?.asBinder() === rawBinder) {
+                                            activeBridge = null
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                    if (cleared) {
+                                        BridgeLogStore.w(TAG, "Shell audio bridge binder died; cleared active bridge")
+                                        notifyAttachListenersGuarded(null)
+                                    }
+                                }
+                            },
+                            0,
+                        )
+                        true
+                    } catch (t: Throwable) {
+                        BridgeLogStore.w(TAG, "linkToDeath failed for shell binder; clearing active bridge", t)
+                        activeBridge = null
+                        false
+                    }
                 }
-                Log.i(TAG, "Attached shell audio bridge binder")
+            }
+            if (attached) {
+                notifyAttachListenersGuarded(iface)
+                BridgeLogStore.i(TAG, "Attached shell audio bridge binder")
+            } else if (activeBridge == null) {
+                notifyAttachListenersGuarded(null)
             }
         }
 

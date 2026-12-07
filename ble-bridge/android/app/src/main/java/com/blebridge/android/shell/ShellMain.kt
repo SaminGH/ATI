@@ -55,6 +55,7 @@ object ShellMain {
         private val shellContext: Context,
         private val bridgeVersion: Int,
         private val hostUid: Int,
+        private val hostPackage: String,
     ) : IShellAudioBridge.Stub() {
 
         @Volatile
@@ -163,7 +164,12 @@ object ShellMain {
                             }
                         }
                     }
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    if (running) {
+                        Log.w(TAG, "shell-downlink error: ${t.message ?: t.javaClass.simpleName}", t)
+                    } else {
+                        Log.d(TAG, "shell-downlink stopped: ${t.javaClass.simpleName}")
+                    }
                 }
             }, "shell-downlink").start()
 
@@ -188,7 +194,12 @@ object ShellMain {
                             }
                         }
                     }
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    if (running) {
+                        Log.w(TAG, "shell-uplink error: ${t.message ?: t.javaClass.simpleName}", t)
+                    } else {
+                        Log.d(TAG, "shell-uplink stopped: ${t.javaClass.simpleName}")
+                    }
                 }
             }, "shell-uplink").start()
 
@@ -288,9 +299,10 @@ object ShellMain {
                     String::class.java,
                     android.os.UserHandle::class.java,
                 )
-                method.invoke(pm, DEFAULT_PACKAGE, perm, Process.myUserHandle())
+                method.invoke(pm, hostPackage, perm, Process.myUserHandle())
                 "granted"
             } catch (t: Throwable) {
+                Log.w(TAG, "grantSelf($hostPackage, $perm) failed", t)
                 "error:${t.javaClass.simpleName}"
             }
         }
@@ -314,15 +326,20 @@ object ShellMain {
 
         val hostUid = try {
             shellContext.packageManager.getApplicationInfo(pkg, 0).uid
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Unable to resolve host UID for package=$pkg", t)
             -1
         }
         val authority = "$pkg.shell"
-        val stub = ShellAudioBridgeStub(shellContext, version, hostUid)
+        val stub = ShellAudioBridgeStub(shellContext, version, hostUid, pkg)
         val apkPath = System.getProperty("java.class.path").orEmpty().substringBefore(':')
 
         Thread({
-            handoverLoop(authority, apkPath, stub, token)
+            try {
+                handoverLoop(authority, apkPath, stub, token)
+            } catch (t: Throwable) {
+                Log.e(TAG, "blebridge-handover thread failed", t)
+            }
         }, "blebridge-handover").start()
 
         Looper.loop()
@@ -346,7 +363,8 @@ object ShellMain {
                 .apply { isAccessible = true }
                 .invoke(app, context)
             atClass.getDeclaredField("mInitialApplication").apply { isAccessible = true }.set(thread, app)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "attachApplication failed: ${t.javaClass.simpleName}", t)
         }
     }
 
@@ -362,7 +380,8 @@ object ShellMain {
                     putString(ShellBinderProvider.EXTRA_TOKEN, token)
                 }
                 callProviderExternal(authority, bundle)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "callProviderExternal($authority) failed: ${t.message ?: t.javaClass.simpleName}", t)
                 null
             }
             if (reply?.getBoolean(ShellBinderProvider.EXTRA_STALE) == true) {
@@ -386,7 +405,8 @@ object ShellMain {
                         exitProcess(0)
                     }
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "Client binder death watch failed: ${t.message ?: t.javaClass.simpleName}", t)
             }
             Thread.sleep(2000L)
         }
