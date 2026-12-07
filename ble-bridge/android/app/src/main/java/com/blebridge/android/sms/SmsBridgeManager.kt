@@ -16,6 +16,8 @@ import android.provider.Telephony
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
+import com.blebridge.android.logging.BridgeLogStore
+import com.blebridge.android.logging.CrashGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -133,23 +135,26 @@ class SmsQueueStore(
                 pending[id] = obj
                 if (pending.size >= maxPending) break
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BridgeLogStore.w("SmsQueueStore", "Corrupt pending SMS file; resetting queue", e)
             pending.clear()
             inFlightIds.clear()
         }
     }
 
     private fun persistLocked() {
-        val parent = pendingFile.parentFile
-        if (parent != null && !parent.exists()) {
-            parent.mkdirs()
+        CrashGuard.runGuarded("SmsQueueStore", "persistLocked") {
+            val parent = pendingFile.parentFile
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs()
+            }
+            val arr = JSONArray()
+            for (obj in pending.values) {
+                arr.put(obj)
+            }
+            val data = arr.toString().toByteArray(Charsets.UTF_8)
+            writeAtomic(pendingFile, data, secureRandom)
         }
-        val arr = JSONArray()
-        for (obj in pending.values) {
-            arr.put(obj)
-        }
-        val data = arr.toString().toByteArray(Charsets.UTF_8)
-        writeAtomic(pendingFile, data, secureRandom)
     }
 
     companion object {
@@ -231,7 +236,8 @@ class SmsOutboundTracker(
                 }
                 trimToCapLocked()
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BridgeLogStore.w("SmsOutboundTracker", "Corrupt outbound SMS results JSON; resetting cache", e)
             resultsMap.clear()
         }
     }
@@ -320,7 +326,9 @@ class SmsOutboundTracker(
                 obj.put(k, v)
             }
         }
-        persistResults(obj.toString())
+        CrashGuard.runGuarded("SmsOutboundTracker", "persistResults") {
+            persistResults(obj.toString())
+        }
     }
 
     companion object {
@@ -480,10 +488,8 @@ class SmsBridgeCore(
         if (!deduplicator.shouldAccept(from, body, nowMs)) {
             return null
         }
-        val name = try {
+        val name = CrashGuard.runGuarded("SmsBridgeCore", "lookupContactName", fallback = null) {
             lookupContactName(from)
-        } catch (_: Exception) {
-            null
         }
         val smsJson = IncomingSmsExtractor.assembleIncomingSms(
             parts = parts,
@@ -507,14 +513,18 @@ class SmsBridgeCore(
 
         if (id.isEmpty()) return
         if (to.isEmpty()) {
-            sendControl(outboundTracker.failImmediately(id, "empty destination"))
+            CrashGuard.runGuarded("SmsBridgeCore", "sendControl(emptyDest)") {
+                sendControl(outboundTracker.failImmediately(id, "empty destination"))
+            }
             return
         }
 
         when (outboundTracker.beginSend(id)) {
             SmsOutboundTracker.SendDecision.IGNORE_IN_FLIGHT -> return
             SmsOutboundTracker.SendDecision.REPLY_ALREADY_OK -> {
-                sendControl(SmsOutboundTracker.buildSmsStatus(id, ok = true, err = null))
+                CrashGuard.runGuarded("SmsBridgeCore", "sendControl(alreadyOk)") {
+                    sendControl(SmsOutboundTracker.buildSmsStatus(id, ok = true, err = null))
+                }
                 return
             }
             SmsOutboundTracker.SendDecision.SEND_NOW -> Unit
@@ -527,44 +537,58 @@ class SmsBridgeCore(
             outboundTracker.registerParts(id, parts.size)
             gateway.sendMultipart(id, to, parts, subId, ACTION_SMS_SENT_VALUE)
         } catch (t: Throwable) {
+            BridgeLogStore.e("SmsBridgeCore", "Outbound SMS dispatch failed id=$id", t)
             val err = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
-            sendControl(outboundTracker.failImmediately(id, err))
+            CrashGuard.runGuarded("SmsBridgeCore", "sendControl(sms_status)") {
+                sendControl(outboundTracker.failImmediately(id, err))
+            }
         }
     }
 
     fun handleSentResult(id: String?, resultCode: Int) {
         if (id.isNullOrBlank()) return
         val statusMsg = outboundTracker.onPartResult(id, resultCode) ?: return
-        sendControl(statusMsg)
+        CrashGuard.runGuarded("SmsBridgeCore", "sendControl(sentResult)") {
+            sendControl(statusMsg)
+        }
     }
 
     fun handleAckCommand(msg: JSONObject) {
-        val type = msg.opt("t") as? String
-        if (type != null && type != TYPE_ACK) return
-        val id = (msg.opt("id") as? String).orEmpty()
-        if (id.isBlank()) return
-        synchronized(queueLock) {
-            dispatchInflightBatchLocked(queueStore.ack(id))
+        CrashGuard.runGuarded("SmsBridgeCore", "handleAckCommand") {
+            val type = msg.opt("t") as? String
+            if (type != null && type != TYPE_ACK) return@runGuarded
+            val id = (msg.opt("id") as? String).orEmpty()
+            if (id.isBlank()) return@runGuarded
+            synchronized(queueLock) {
+                dispatchInflightBatchLocked(queueStore.ack(id))
+            }
         }
     }
 
     fun onSessionReady() {
-        synchronized(queueLock) {
-            dispatchInflightBatchLocked(queueStore.resetInflightAndDrain())
+        CrashGuard.runGuarded("SmsBridgeCore", "onSessionReady") {
+            synchronized(queueLock) {
+                dispatchInflightBatchLocked(queueStore.resetInflightAndDrain())
+            }
         }
     }
 
     fun onUnpaired() {
-        synchronized(queueLock) {
-            queueStore.clearAll()
-            outboundTracker.clearAll()
-            deduplicator.clear()
+        CrashGuard.runGuarded("SmsBridgeCore", "onUnpaired") {
+            synchronized(queueLock) {
+                queueStore.clearAll()
+                outboundTracker.clearAll()
+                deduplicator.clear()
+            }
         }
     }
 
     private fun dispatchInflightBatchLocked(batch: List<JSONObject>) {
         for (sms in batch) {
-            if (!sendControl(sms)) {
+            val sent = CrashGuard.runGuarded("SmsBridgeCore", "sendControl(dispatch)", fallback = false) {
+                sendControl(sms)
+            }
+            if (!sent) {
                 val id = (sms.opt("id") as? String).orEmpty()
                 if (id.isNotEmpty()) {
                     queueStore.releaseInflight(id)
@@ -589,26 +613,31 @@ class AndroidSmsGateway(
 
     @SuppressLint("MissingPermission")
     override fun resolveSubscriptionId(slotIndex: Int): Int? {
-        if (slotIndex < 0) return null
-        if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            return null
+        return CrashGuard.runGuarded(TAG, "resolveSubscriptionId", fallback = null) {
+            if (slotIndex < 0) return@runGuarded null
+            if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                return@runGuarded null
+            }
+            val subMgr = context.getSystemService(SubscriptionManager::class.java) ?: return@runGuarded null
+            val list = try {
+                subMgr.activeSubscriptionInfoList
+            } catch (t: Throwable) {
+                BridgeLogStore.w(TAG, "Failed to query activeSubscriptionInfoList", t)
+                null
+            } ?: return@runGuarded null
+            list.firstOrNull { it.simSlotIndex == slotIndex }?.subscriptionId
         }
-        val subMgr = context.getSystemService(SubscriptionManager::class.java) ?: return null
-        val list = try {
-            subMgr.activeSubscriptionInfoList
-        } catch (_: SecurityException) {
-            null
-        } ?: return null
-        return list.firstOrNull { it.simSlotIndex == slotIndex }?.subscriptionId
     }
 
     override fun divideMessage(body: String, subId: Int?): List<String> {
-        val baseMgr = context.getSystemService(SmsManager::class.java) ?: return listOf(body)
-        val smsMgr = if (subId != null) baseMgr.createForSubscriptionId(subId) else baseMgr
-        val parts = smsMgr.divideMessage(body)
-        return if (parts.isNullOrEmpty()) listOf(body) else parts
+        return CrashGuard.runGuarded(TAG, "divideMessage", fallback = listOf(body)) {
+            val baseMgr = context.getSystemService(SmsManager::class.java) ?: return@runGuarded listOf(body)
+            val smsMgr = if (subId != null) baseMgr.createForSubscriptionId(subId) else baseMgr
+            val parts = smsMgr.divideMessage(body)
+            if (parts.isNullOrEmpty()) listOf(body) else parts
+        }
     }
 
     override fun sendMultipart(
@@ -618,20 +647,29 @@ class AndroidSmsGateway(
         subId: Int?,
         action: String,
     ) {
-        val baseMgr = context.getSystemService(SmsManager::class.java)
-            ?: throw IllegalStateException("SmsManager unavailable")
-        val smsMgr = if (subId != null) baseMgr.createForSubscriptionId(subId) else baseMgr
-        val arrayParts = ArrayList<String>(parts)
-        val sentIntents = ArrayList<PendingIntent>(arrayParts.size)
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        for (idx in arrayParts.indices) {
-            val intent = Intent(action)
-                .setPackage(context.packageName)
-                .putExtra("id", id)
-            val requestCode = nextRequestCode.getAndIncrement() and 0x7fffffff
-            sentIntents.add(PendingIntent.getBroadcast(context, requestCode, intent, flags))
+        try {
+            val baseMgr = context.getSystemService(SmsManager::class.java)
+                ?: throw IllegalStateException("SmsManager unavailable")
+            val smsMgr = if (subId != null) baseMgr.createForSubscriptionId(subId) else baseMgr
+            val arrayParts = ArrayList<String>(parts)
+            val sentIntents = ArrayList<PendingIntent>(arrayParts.size)
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            for (idx in arrayParts.indices) {
+                val intent = Intent(action)
+                    .setPackage(context.packageName)
+                    .putExtra("id", id)
+                val requestCode = nextRequestCode.getAndIncrement() and 0x7fffffff
+                sentIntents.add(PendingIntent.getBroadcast(context, requestCode, intent, flags))
+            }
+            smsMgr.sendMultipartTextMessage(to, null, arrayParts, sentIntents, null)
+        } catch (t: Throwable) {
+            BridgeLogStore.e(TAG, "sendMultipart failed id=$id parts=${parts.size}", t)
+            throw t
         }
-        smsMgr.sendMultipartTextMessage(to, null, arrayParts, sentIntents, null)
+    }
+
+    companion object {
+        private const val TAG = "AndroidSmsGateway"
     }
 }
 
@@ -650,8 +688,14 @@ class SmsBridgeManager(
     private val queueStore = SmsQueueStore(File(filesDir, SmsQueueStore.PENDING_FILE_NAME))
     private val outboundTracker = SmsOutboundTracker(
         maxEntries = SmsOutboundTracker.DEFAULT_MAX_CACHE_ENTRIES,
-        initialResultsJson = prefs.getString(KEY_RESULTS, "{}") ?: "{}",
-        persistResults = { json -> prefs.edit().putString(KEY_RESULTS, json).apply() },
+        initialResultsJson = CrashGuard.runGuarded(TAG, "readSmsOutPrefs", fallback = "{}") {
+            prefs.getString(KEY_RESULTS, "{}") ?: "{}"
+        },
+        persistResults = { json ->
+            CrashGuard.runGuarded(TAG, "persistSmsOutPrefs") {
+                prefs.edit().putString(KEY_RESULTS, json).apply()
+            }
+        },
     )
     private val gateway = AndroidSmsGateway(context)
 
@@ -668,122 +712,174 @@ class SmsBridgeManager(
     private var registeredObserver = false
 
     private val smsLogChangedRunnable = Runnable {
-        sendControl(JSONObject().put("t", "smslog_changed"))
+        CrashGuard.runGuarded(TAG, "smsLogChangedRunnable") {
+            sendControl(JSONObject().put("t", "smslog_changed"))
+        }
     }
 
     private val smsObserver = object : ContentObserver(observerHandler) {
         override fun onChange(selfChange: Boolean) {
-            observerHandler.removeCallbacks(smsLogChangedRunnable)
-            observerHandler.postDelayed(smsLogChangedRunnable, SMS_OBSERVER_DEBOUNCE_MS)
+            CrashGuard.runGuarded(TAG, "smsObserver.onChange") {
+                observerHandler.removeCallbacks(smsLogChangedRunnable)
+                observerHandler.postDelayed(smsLogChangedRunnable, SMS_OBSERVER_DEBOUNCE_MS)
+            }
         }
     }
 
     private val smsReceivedReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
-            if (intent?.action == Telephony.Sms.Intents.SMS_RECEIVED_ACTION) {
-                handleIncomingBroadcast(intent)
+            CrashGuard.runGuarded(TAG, "smsReceivedReceiver.onReceive") {
+                if (intent?.action == Telephony.Sms.Intents.SMS_RECEIVED_ACTION) {
+                    handleIncomingBroadcast(intent)
+                }
             }
         }
     }
 
     private val smsSentReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
-            if (intent?.action == ACTION_SMS_SENT) {
-                val id = intent.getStringExtra("id")
-                val mappedResultCode = mapAndroidSentResult(resultCode)
-                core.handleSentResult(id, mappedResultCode)
+            CrashGuard.runGuarded(TAG, "smsSentReceiver.onReceive") {
+                if (intent?.action == ACTION_SMS_SENT) {
+                    val id = intent.getStringExtra("id")
+                    val mappedResultCode = mapAndroidSentResult(resultCode)
+                    BridgeLogStore.d(TAG, "SMS sent callback id=$id mappedCode=$mappedResultCode")
+                    core.handleSentResult(id, mappedResultCode)
+                }
             }
         }
     }
 
     fun register() {
         if (!registeredReceivedReceiver) {
-            val receivedFilter = IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION).apply {
-                priority = 999
+            CrashGuard.runGuarded(TAG, "register.smsReceivedReceiver") {
+                val receivedFilter = IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION).apply {
+                    priority = 999
+                }
+                ContextCompat.registerReceiver(
+                    context,
+                    smsReceivedReceiver,
+                    receivedFilter,
+                    ContextCompat.RECEIVER_EXPORTED,
+                )
+                registeredReceivedReceiver = true
             }
-            ContextCompat.registerReceiver(
-                context,
-                smsReceivedReceiver,
-                receivedFilter,
-                ContextCompat.RECEIVER_EXPORTED,
-            )
-            registeredReceivedReceiver = true
         }
         if (!registeredSentReceiver) {
-            val sentFilter = IntentFilter(ACTION_SMS_SENT)
-            ContextCompat.registerReceiver(
-                context,
-                smsSentReceiver,
-                sentFilter,
-                ContextCompat.RECEIVER_NOT_EXPORTED,
-            )
-            registeredSentReceiver = true
+            CrashGuard.runGuarded(TAG, "register.smsSentReceiver") {
+                val sentFilter = IntentFilter(ACTION_SMS_SENT)
+                ContextCompat.registerReceiver(
+                    context,
+                    smsSentReceiver,
+                    sentFilter,
+                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                )
+                registeredSentReceiver = true
+            }
         }
         if (!registeredObserver &&
-            context.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+            CrashGuard.runGuarded(TAG, "register.checkReadSms", fallback = false) {
+                context.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+            }
         ) {
-            try {
+            CrashGuard.runGuarded(TAG, "register.smsObserver") {
                 context.contentResolver.registerContentObserver(
                     Telephony.Sms.CONTENT_URI,
                     true,
                     smsObserver,
                 )
                 registeredObserver = true
-            } catch (_: SecurityException) {
             }
         }
+        BridgeLogStore.i(
+            TAG,
+            "SmsBridgeManager registered (rx=$registeredReceivedReceiver tx=$registeredSentReceiver obs=$registeredObserver)",
+        )
     }
 
     fun unregister() {
-        observerHandler.removeCallbacks(smsLogChangedRunnable)
+        CrashGuard.runGuarded(TAG, "unregister.removeCallbacks") {
+            observerHandler.removeCallbacks(smsLogChangedRunnable)
+        }
         if (registeredReceivedReceiver) {
             try {
                 context.unregisterReceiver(smsReceivedReceiver)
-            } catch (_: IllegalArgumentException) {
+            } catch (t: Throwable) {
+                BridgeLogStore.w(TAG, "Failed to unregister smsReceivedReceiver", t)
+            } finally {
+                registeredReceivedReceiver = false
             }
-            registeredReceivedReceiver = false
         }
         if (registeredSentReceiver) {
             try {
                 context.unregisterReceiver(smsSentReceiver)
-            } catch (_: IllegalArgumentException) {
+            } catch (t: Throwable) {
+                BridgeLogStore.w(TAG, "Failed to unregister smsSentReceiver", t)
+            } finally {
+                registeredSentReceiver = false
             }
-            registeredSentReceiver = false
         }
         if (registeredObserver) {
             try {
                 context.contentResolver.unregisterContentObserver(smsObserver)
-            } catch (_: IllegalArgumentException) {
+            } catch (t: Throwable) {
+                BridgeLogStore.w(TAG, "Failed to unregister smsObserver", t)
+            } finally {
+                registeredObserver = false
             }
-            registeredObserver = false
         }
     }
 
-    fun handleSendSmsCommand(msg: JSONObject) = core.handleSendSmsCommand(msg)
+    fun handleSendSmsCommand(msg: JSONObject) {
+        CrashGuard.runGuarded(TAG, "handleSendSmsCommand") {
+            core.handleSendSmsCommand(msg)
+        }
+    }
 
-    fun handleAckCommand(msg: JSONObject) = core.handleAckCommand(msg)
+    fun handleAckCommand(msg: JSONObject) {
+        CrashGuard.runGuarded(TAG, "handleAckCommand") {
+            core.handleAckCommand(msg)
+        }
+    }
 
-    fun onSessionReady() = core.onSessionReady()
+    fun onSessionReady() {
+        CrashGuard.runGuarded(TAG, "onSessionReady") {
+            core.onSessionReady()
+        }
+    }
 
-    fun onUnpaired() = core.onUnpaired()
+    fun onUnpaired() {
+        CrashGuard.runGuarded(TAG, "onUnpaired") {
+            core.onUnpaired()
+        }
+    }
 
-    fun pendingCount(): Int = queueStore.pendingCount()
+    fun pendingCount(): Int {
+        return CrashGuard.runGuarded(TAG, "pendingCount", fallback = 0) {
+            queueStore.pendingCount()
+        }
+    }
 
     private fun handleIncomingBroadcast(intent: Intent) {
-        val msgs = Telephony.Sms.Intents.getMessagesFromIntent(intent)
-        if (msgs == null || msgs.isEmpty()) return
-        val parts = msgs.map { sms ->
+        val msgs = CrashGuard.runGuarded(TAG, "getMessagesFromIntent", fallback = null) {
+            Telephony.Sms.Intents.getMessagesFromIntent(intent)
+        } ?: return
+        val nonNullMsgs = msgs.filterNotNull()
+        if (nonNullMsgs.isEmpty()) return
+        val parts = nonNullMsgs.map { sms ->
             IncomingSmsPart(
                 address = sms.displayOriginatingAddress ?: sms.originatingAddress,
                 body = sms.displayMessageBody ?: sms.messageBody ?: "",
                 timestampMs = sms.timestampMillis,
             )
         }
-        val subId = intent.getIntExtra("android.telephony.extra.SUBSCRIPTION_INDEX", -1)
+        val subId = CrashGuard.runGuarded(TAG, "getIncomingSubId", fallback = -1) {
+            intent.getIntExtra("android.telephony.extra.SUBSCRIPTION_INDEX", -1)
+        }
         val slot = if (subId >= 0) {
             try {
                 SubscriptionManager.getSlotIndex(subId)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                BridgeLogStore.w(TAG, "getSlotIndex failed subId=$subId", t)
                 -1
             }
         } else {
@@ -804,6 +900,7 @@ class SmsBridgeManager(
     }
 
     companion object {
+        private const val TAG = "SmsBridgeManager"
         const val ACTION_SMS_SENT = SmsBridgeCore.ACTION_SMS_SENT_VALUE
         const val PREFS_SMS_OUT = "sms_out"
         const val KEY_RESULTS = "results"

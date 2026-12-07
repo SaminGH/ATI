@@ -15,9 +15,10 @@ import android.telephony.PhoneStateListener
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
-import android.util.Log
 import com.blebridge.android.BridgeService
 import com.blebridge.android.CallBridgeDelegate
+import com.blebridge.android.logging.BridgeLogStore
+import com.blebridge.android.logging.CrashGuard
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.Executor
@@ -69,11 +70,13 @@ class CallStateMonitor(
 
     private var pendingDialId: String? = null
     private var pendingDialTimeout: Runnable? = null
+    private var pendingIncomingNumber: String? = null
     private var ringingNumber: String? = null
     private var ringingName: String? = null
     private var answeredCommandSent: Boolean = false
     private var registeredTelephony: TelephonyManager? = null
     private var telephonyCallback: Any? = null
+    private var bridgeIncomingListener: ((String) -> Unit)? = null
     @Suppress("DEPRECATION")
     private var legacyPhoneStateListener: PhoneStateListener? = null
 
@@ -92,55 +95,80 @@ class CallStateMonitor(
             onCallActiveChanged(active, rk)
         },
         scheduleTimeout = { task, delayMs ->
-            Handler(Looper.getMainLooper()).postDelayed(task, delayMs)
+            CrashGuard.runGuarded(TAG, "scheduleTimeout") {
+                mainHandler.postDelayed(task, delayMs)
+            }
         },
         cancelTimeout = { task ->
-            Handler(Looper.getMainLooper()).removeCallbacks(task)
+            CrashGuard.runGuarded(TAG, "cancelTimeout") {
+                mainHandler.removeCallbacks(task)
+            }
         },
     ) {
-        registerTelephonyListener(service)
+        CrashGuard.runGuarded(TAG, "init.registerInCallListener") {
+            val listener: (String) -> Unit = { num -> onIncomingNumberObserved(num) }
+            bridgeIncomingListener = listener
+            BridgeInCallService.setIncomingNumberListener(listener)
+            BridgeInCallService.latestIncomingNumber?.let { onIncomingNumberObserved(it) }
+        }
+        CrashGuard.runGuarded(TAG, "init.registerTelephonyListener") {
+            registerTelephonyListener(service)
+        }
     }
 
     @SuppressLint("MissingPermission")
     fun registerTelephonyListener(context: Context) {
-        if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
-            Log.w(TAG, "READ_PHONE_STATE missing; telephony state listener deferred")
-            return
-        }
-        val telephony = context.getSystemService(TelephonyManager::class.java) ?: return
-        registeredTelephony = telephony
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val cb = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
-                override fun onCallStateChanged(state: Int) {
-                    val number = if (state == TelephonyManager.CALL_STATE_RINGING) {
-                        @Suppress("DEPRECATION")
-                        ""
-                    } else {
-                        null
+        CrashGuard.runGuarded(TAG, "registerTelephonyListener") {
+            if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+                BridgeLogStore.w(TAG, "READ_PHONE_STATE missing; telephony state listener deferred")
+                return@runGuarded
+            }
+            val telephony = context.getSystemService(TelephonyManager::class.java) ?: return@runGuarded
+            registeredTelephony = telephony
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val cb = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+                    override fun onCallStateChanged(state: Int) {
+                        CrashGuard.runGuarded(TAG, "telephonyCallback.onCallStateChanged") {
+                            val number = if (state == TelephonyManager.CALL_STATE_RINGING) {
+                                BridgeInCallService.latestIncomingNumber.orEmpty()
+                            } else {
+                                null
+                            }
+                            onSystemCallStateChanged(state, number)
+                        }
                     }
-                    onSystemCallStateChanged(state, number)
+                }
+                val executor = Executor { command ->
+                    CrashGuard.runGuarded(TAG, "telephonyExecutor.execute") {
+                        mainHandler.post(command)
+                    }
+                }
+                try {
+                    telephony.registerTelephonyCallback(executor, cb)
+                    telephonyCallback = cb
+                } catch (t: Throwable) {
+                    BridgeLogStore.w(TAG, "registerTelephonyCallback failed", t)
                 }
             }
-            val executor = Executor { command -> Handler(Looper.getMainLooper()).post(command) }
-            try {
-                telephony.registerTelephonyCallback(executor, cb)
-                telephonyCallback = cb
-            } catch (t: Throwable) {
-                Log.w(TAG, "registerTelephonyCallback failed: ${t.message}")
-            }
-        }
-        // Keep PhoneStateListener only when TelephonyCallback unavailable
-        if (telephonyCallback == null) {
-            @Suppress("DEPRECATION")
-            val listener = object : PhoneStateListener() {
-                @Deprecated("Deprecated in Java")
-                override fun onCallStateChanged(state: Int, phoneNumber: String?) {
-                    onSystemCallStateChanged(state, phoneNumber)
+            // Keep PhoneStateListener only when TelephonyCallback unavailable
+            if (telephonyCallback == null) {
+                @Suppress("DEPRECATION")
+                val listener = object : PhoneStateListener() {
+                    @Deprecated("Deprecated in Java")
+                    override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                        CrashGuard.runGuarded(TAG, "phoneStateListener.onCallStateChanged") {
+                            onSystemCallStateChanged(state, phoneNumber)
+                        }
+                    }
+                }
+                try {
+                    @Suppress("DEPRECATION")
+                    telephony.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
+                    legacyPhoneStateListener = listener
+                } catch (t: Throwable) {
+                    BridgeLogStore.w(TAG, "legacyPhoneStateListener.listen failed", t)
                 }
             }
-            @Suppress("DEPRECATION")
-            telephony.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
-            legacyPhoneStateListener = listener
         }
     }
 
@@ -149,9 +177,8 @@ class CallStateMonitor(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val cb = telephonyCallback as? TelephonyCallback
             if (cb != null) {
-                try {
+                CrashGuard.runGuarded(TAG, "unregisterTelephonyCallback") {
                     telephony.unregisterTelephonyCallback(cb)
-                } catch (_: Throwable) {
                 }
             }
         }
@@ -159,9 +186,8 @@ class CallStateMonitor(
         val legacy = legacyPhoneStateListener
         if (legacy != null) {
             @Suppress("DEPRECATION")
-            try {
+            CrashGuard.runGuarded(TAG, "unregisterPhoneStateListener") {
                 telephony.listen(legacy, PhoneStateListener.LISTEN_NONE)
-            } catch (_: Throwable) {
             }
         }
         telephonyCallback = null
@@ -176,7 +202,14 @@ class CallStateMonitor(
             sendCallFailed(cleanId, "empty number")
             return
         }
-        if (platform.isEmergencyNumber(trimmedTo)) {
+        val isEmergency = CrashGuard.runGuarded(
+            TAG,
+            "isEmergencyNumber",
+            fallback = trimmedTo.filter { it.isDigit() } in FALLBACK_EMERGENCY_NUMBERS,
+        ) {
+            platform.isEmergencyNumber(trimmedTo)
+        }
+        if (isEmergency) {
             sendCallFailed(cleanId, "emergency numbers must be dialed on the phone itself")
             return
         }
@@ -189,30 +222,44 @@ class CallStateMonitor(
             val assignedId = cleanId.ifEmpty { idGenerator() }
             pendingDialId = assignedId
             val timeoutRunnable = Runnable {
-                val timedOutId = synchronized(stateLock) {
-                    if (pendingDialId == assignedId && currentState == TelephonyManager.CALL_STATE_IDLE) {
-                        pendingDialId = null
-                        pendingDialTimeout = null
-                        assignedId
-                    } else {
-                        null
+                CrashGuard.runGuarded(TAG, "dialTimeoutRunnable") {
+                    val timedOutId = synchronized(stateLock) {
+                        if (pendingDialId == assignedId && currentState == TelephonyManager.CALL_STATE_IDLE) {
+                            pendingDialId = null
+                            pendingDialTimeout = null
+                            assignedId
+                        } else {
+                            null
+                        }
                     }
-                }
-                if (timedOutId != null) {
-                    sendCallFailed(timedOutId, "dial timeout")
+                    if (timedOutId != null) {
+                        sendCallFailed(timedOutId, "dial timeout")
+                    }
                 }
             }
             pendingDialTimeout = timeoutRunnable
-            scheduleTimeout(timeoutRunnable, DIAL_TIMEOUT_MS)
+            CrashGuard.runGuarded(TAG, "scheduleTimeout") {
+                scheduleTimeout(timeoutRunnable, DIAL_TIMEOUT_MS)
+            }
         }
 
-        when (val res = platform.placeCall(trimmedTo, simSlot)) {
+        val res = try {
+            platform.placeCall(trimmedTo, simSlot)
+        } catch (t: Throwable) {
+            CrashGuard.recordGuardedFailure(TAG, "placeCall", t)
+            CallDialAttemptResult.Failed(
+                t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName,
+            )
+        }
+        when (res) {
             is CallDialAttemptResult.Placed -> {
-                logInfo("Placed outgoing call len=${trimmedTo.length} on sim=$simSlot")
+                BridgeLogStore.i(TAG, "Placed outgoing call len=${trimmedTo.length} on sim=$simSlot")
             }
             is CallDialAttemptResult.Failed -> {
                 synchronized(stateLock) {
-                    pendingDialTimeout?.let { cancelTimeout(it) }
+                    pendingDialTimeout?.let {
+                        CrashGuard.runGuarded(TAG, "cancelTimeoutOnDialFail") { cancelTimeout(it) }
+                    }
                     pendingDialTimeout = null
                     pendingDialId = null
                 }
@@ -238,11 +285,18 @@ class CallStateMonitor(
             }
         }
         if (stateSnapshot != TelephonyManager.CALL_STATE_RINGING || activeId == null || activeId != id) {
-            sendControl(JSONObject().put("t", "answer_unknown").put("id", id))
+            CrashGuard.runGuarded(TAG, "sendControl(answer_unknown)") {
+                sendControl(JSONObject().put("t", "answer_unknown").put("id", id))
+            }
             return
         }
-        if (platform.acceptRingingCall()) {
-            sendControl(JSONObject().put("t", "answered").put("id", id))
+        val accepted = CrashGuard.runGuarded(TAG, "acceptRingingCall", fallback = false) {
+            platform.acceptRingingCall()
+        }
+        if (accepted) {
+            CrashGuard.runGuarded(TAG, "sendControl(answered)") {
+                sendControl(JSONObject().put("t", "answered").put("id", id))
+            }
         } else {
             synchronized(stateLock) {
                 answeredCommandSent = false
@@ -264,7 +318,9 @@ class CallStateMonitor(
         if (!shouldEnd) {
             return
         }
-        platform.endActiveCall()
+        CrashGuard.runGuarded(TAG, "endActiveCall") {
+            platform.endActiveCall()
+        }
     }
 
     override fun onDtmf(digit: Char) {
@@ -275,7 +331,9 @@ class CallStateMonitor(
         if (currentState == TelephonyManager.CALL_STATE_IDLE) {
             return
         }
-        platform.sendDtmf(normalized)
+        CrashGuard.runGuarded(TAG, "sendDtmf") {
+            platform.sendDtmf(normalized)
+        }
     }
 
     override fun getRingingEvent(): JSONObject? {
@@ -299,6 +357,36 @@ class CallStateMonitor(
     }
 
     /**
+     * Receives the incoming caller number forwarded from [BridgeInCallService.onCallAdded]
+     * on API 31+ where [TelephonyCallback.CallStateListener] omits phone numbers.
+     */
+    fun onIncomingNumberObserved(number: String?) {
+        val cleanNum = number?.trim().orEmpty()
+        if (cleanNum.isEmpty()) return
+        var emitRingUpdate: JSONObject? = null
+        synchronized(stateLock) {
+            pendingIncomingNumber = cleanNum
+            if (currentState == TelephonyManager.CALL_STATE_RINGING && currentCallId != null) {
+                if (ringingNumber.isNullOrEmpty()) {
+                    ringingNumber = cleanNum
+                    ringingName = CrashGuard.runGuarded(TAG, "lookupContactName", fallback = null) {
+                        platform.lookupContactName(cleanNum)
+                    }
+                    emitRingUpdate = JSONObject()
+                        .put("t", "ring")
+                        .put("id", currentCallId)
+                        .put("num", cleanNum).apply {
+                            if (!ringingName.isNullOrEmpty()) put("name", ringingName)
+                        }
+                }
+            }
+        }
+        emitRingUpdate?.let { msg ->
+            CrashGuard.runGuarded(TAG, "sendControl(ring.update)") { sendControl(msg) }
+        }
+    }
+
+    /**
      * Handles Android Telephony / InCallService state transitions:
      * `0 = IDLE`, `1 = RINGING`, `2 = OFFHOOK`.
      */
@@ -317,34 +405,58 @@ class CallStateMonitor(
                 TelephonyManager.CALL_STATE_RINGING -> {
                     if (prevState == TelephonyManager.CALL_STATE_RINGING && currentCallId != null) {
                         // Update caller metadata if second callback brings non-empty number
-                        if (ringingNumber.isNullOrEmpty() && !incomingNumber.isNullOrBlank()) {
-                            ringingNumber = incomingNumber
-                            ringingName = platform.lookupContactName(incomingNumber)
+                        val cleanUpdate = incomingNumber?.trim().orEmpty()
+                        if (ringingNumber.isNullOrEmpty() && cleanUpdate.isNotEmpty()) {
+                            ringingNumber = cleanUpdate
+                            ringingName = CrashGuard.runGuarded(TAG, "lookupContactName", fallback = null) {
+                                platform.lookupContactName(cleanUpdate)
+                            }
+                            emitRing = JSONObject()
+                                .put("t", "ring")
+                                .put("id", currentCallId)
+                                .put("num", cleanUpdate).apply {
+                                    if (!ringingName.isNullOrEmpty()) put("name", ringingName)
+                                }
+                        } else {
+                            return
                         }
-                        return
+                    } else {
+                        val callId = pendingDialId ?: idGenerator()
+                        pendingDialTimeout?.let {
+                            CrashGuard.runGuarded(TAG, "cancelTimeoutOnRinging") { cancelTimeout(it) }
+                        }
+                        pendingDialTimeout = null
+                        pendingDialId = null
+                        currentCallId = callId
+                        currentState = TelephonyManager.CALL_STATE_RINGING
+                        answeredCommandSent = false
+                        val cleanNum = incomingNumber?.trim()?.takeIf { it.isNotEmpty() }
+                            ?: pendingIncomingNumber.orEmpty()
+                        pendingIncomingNumber = null
+                        ringingNumber = cleanNum
+                        ringingName = if (cleanNum.isNotEmpty()) {
+                            CrashGuard.runGuarded(TAG, "lookupContactName", fallback = null) {
+                                platform.lookupContactName(cleanNum)
+                            }
+                        } else {
+                            null
+                        }
+                        emitRing = JSONObject()
+                            .put("t", "ring")
+                            .put("id", callId).apply {
+                                if (cleanNum.isNotEmpty()) put("num", cleanNum)
+                                if (!ringingName.isNullOrEmpty()) put("name", ringingName)
+                            }
+                        notifyActive = true
                     }
-                    val callId = pendingDialId ?: idGenerator()
-                    pendingDialTimeout?.let { cancelTimeout(it) }
-                    pendingDialTimeout = null
-                    pendingDialId = null
-                    currentCallId = callId
-                    currentState = TelephonyManager.CALL_STATE_RINGING
-                    answeredCommandSent = false
-                    val cleanNum = incomingNumber?.trim().orEmpty()
-                    ringingNumber = cleanNum
-                    ringingName = if (cleanNum.isNotEmpty()) platform.lookupContactName(cleanNum) else null
-                    emitRing = JSONObject()
-                        .put("t", "ring")
-                        .put("id", callId).apply {
-                            if (cleanNum.isNotEmpty()) put("num", cleanNum)
-                            if (!ringingName.isNullOrEmpty()) put("name", ringingName)
-                        }
-                    notifyActive = true
                 }
 
                 TelephonyManager.CALL_STATE_OFFHOOK -> {
-                    pendingDialTimeout?.let { cancelTimeout(it) }
+                    pendingDialTimeout?.let {
+                        CrashGuard.runGuarded(TAG, "cancelTimeoutOnOffhook") { cancelTimeout(it) }
+                    }
                     pendingDialTimeout = null
+                    pendingIncomingNumber = null
                     val callId = currentCallId ?: pendingDialId ?: idGenerator()
                     pendingDialId = null
                     val wasConnected = (prevState == TelephonyManager.CALL_STATE_OFFHOOK && currentCallId == callId)
@@ -361,8 +473,11 @@ class CallStateMonitor(
                 }
 
                 TelephonyManager.CALL_STATE_IDLE -> {
-                    pendingDialTimeout?.let { cancelTimeout(it) }
+                    pendingDialTimeout?.let {
+                        CrashGuard.runGuarded(TAG, "cancelTimeoutOnIdle") { cancelTimeout(it) }
+                    }
                     pendingDialTimeout = null
+                    pendingIncomingNumber = null
                     val endedId = currentCallId ?: pendingDialId
                     pendingDialId = null
                     currentCallId = null
@@ -380,40 +495,56 @@ class CallStateMonitor(
             }
         }
 
-        notifyActive?.let { onCallActiveChanged(it, routeKindSnapshot) }
-        emitRing?.let { sendControl(it) }
-        emitConnected?.let { sendControl(it) }
-        emitEnd?.let { sendControl(it) }
+        notifyActive?.let { active ->
+            CrashGuard.runGuarded(TAG, "onCallActiveChanged($active)") {
+                onCallActiveChanged(active, routeKindSnapshot)
+            }
+        }
+        emitRing?.let { msg ->
+            CrashGuard.runGuarded(TAG, "sendControl(ring)") { sendControl(msg) }
+        }
+        emitConnected?.let { msg ->
+            CrashGuard.runGuarded(TAG, "sendControl(connected)") { sendControl(msg) }
+        }
+        emitEnd?.let { msg ->
+            CrashGuard.runGuarded(TAG, "sendControl(end)") { sendControl(msg) }
+        }
     }
 
     override fun onServiceDestroy() {
-        unregisterTelephonyListener()
+        CrashGuard.runGuarded(TAG, "onServiceDestroy.removeInCallListener") {
+            bridgeIncomingListener?.let { BridgeInCallService.removeIncomingNumberListener(it) }
+            bridgeIncomingListener = null
+        }
+        CrashGuard.runGuarded(TAG, "onServiceDestroy.unregister") {
+            unregisterTelephonyListener()
+        }
         synchronized(stateLock) {
-            pendingDialTimeout?.let { cancelTimeout(it) }
+            pendingDialTimeout?.let {
+                CrashGuard.runGuarded(TAG, "onServiceDestroy.cancelTimeout") { cancelTimeout(it) }
+            }
             pendingDialTimeout = null
             pendingDialId = null
+            pendingIncomingNumber = null
         }
     }
 
     private fun sendCallFailed(id: String, reason: String) {
-        sendControl(
-            JSONObject()
-                .put("t", "call_failed")
-                .put("id", id)
-                .put("err", reason),
-        )
+        CrashGuard.runGuarded(TAG, "sendCallFailed") {
+            sendControl(
+                JSONObject()
+                    .put("t", "call_failed")
+                    .put("id", id)
+                    .put("err", reason),
+            )
+        }
     }
 
     companion object {
         private const val TAG = "CallStateMonitor"
         private const val DIAL_TIMEOUT_MS = 10_000L
 
-        private fun logInfo(msg: String) {
-            try {
-                Log.i(TAG, msg)
-            } catch (_: Throwable) {
-            }
-        }
+        private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
         internal val FALLBACK_EMERGENCY_NUMBERS = setOf(
             "112", "911", "999", "000", "110", "115", "119", "125",
@@ -439,7 +570,8 @@ private class AndroidCallPlatformAdapter(
                 if (tm.isEmergencyNumber(number)) {
                     return true
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                BridgeLogStore.w(TAG, "TelephonyManager.isEmergencyNumber failed", t)
             }
         }
         val digits = number.filter { it.isDigit() }
@@ -463,6 +595,7 @@ private class AndroidCallPlatformAdapter(
             tm.placeCall(Uri.parse("tel:" + Uri.encode(cleanNumber, "#*+")), extras)
             CallDialAttemptResult.Placed
         } catch (t: Throwable) {
+            BridgeLogStore.w(TAG, "TelecomManager.placeCall failed (simSlot=$simSlot)", t)
             CallDialAttemptResult.Failed(t.message ?: t.javaClass.simpleName)
         }
     }
@@ -497,7 +630,8 @@ private class AndroidCallPlatformAdapter(
                         return info.simSlotIndex
                     }
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                BridgeLogStore.w(TAG, "resolveSimSlotIndex failed", t)
             }
         }
         return -1
@@ -517,7 +651,8 @@ private class AndroidCallPlatformAdapter(
             } else {
                 false
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            BridgeLogStore.w(TAG, "TelecomManager.acceptRingingCall failed", t)
             false
         }
     }
@@ -535,16 +670,25 @@ private class AndroidCallPlatformAdapter(
             } else {
                 false
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            BridgeLogStore.w(TAG, "TelecomManager.endCall failed", t)
             false
         }
     }
 
     override fun sendDtmf(digit: Char): Boolean {
-        return BridgeInCallService.instance?.playDtmfTone(digit) == true
+        return CrashGuard.runGuarded(TAG, "sendDtmf", fallback = false) {
+            BridgeInCallService.instance?.playDtmfTone(digit) == true
+        }
     }
 
     override fun lookupContactName(number: String): String? {
-        return service.lookupContactName(number)
+        return CrashGuard.runGuarded(TAG, "lookupContactName", fallback = null) {
+            service.lookupContactName(number)
+        }
+    }
+
+    companion object {
+        private const val TAG = "AndroidCallPlatform"
     }
 }
