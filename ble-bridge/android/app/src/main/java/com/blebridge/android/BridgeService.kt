@@ -38,6 +38,8 @@ import com.blebridge.android.ble.BleBridgeGattEngine
 import com.blebridge.android.ble.BleGattBridgeServer
 import com.blebridge.android.call.CallStateMonitor
 import com.blebridge.android.crypto.LinkKeyManager
+import com.blebridge.android.logging.BridgeLogStore
+import com.blebridge.android.logging.CrashGuard
 import com.blebridge.android.shell.ShellAudioBridge
 import com.blebridge.android.shell.ShellBinderProvider
 import com.blebridge.android.sms.SmsBridgeManager
@@ -669,17 +671,23 @@ class BridgeService : Service() {
     private val callsObserverRegistered = AtomicBoolean(false)
 
     private val contactsChangedRunnable = Runnable {
-        sendControl(JSONObject().put("t", "contacts_changed"))
+        CrashGuard.runGuarded(TAG, "contactsChangedRunnable") {
+            sendControl(JSONObject().put("t", "contacts_changed"))
+        }
     }
     private val callsChangedRunnable = Runnable {
-        sendControl(JSONObject().put("t", "calls_changed"))
+        CrashGuard.runGuarded(TAG, "callsChangedRunnable") {
+            sendControl(JSONObject().put("t", "calls_changed"))
+        }
     }
 
     private val contactsObserver by lazy {
         object : ContentObserver(syncHandler) {
             override fun onChange(selfChange: Boolean) {
-                syncHandler.removeCallbacks(contactsChangedRunnable)
-                syncHandler.postDelayed(contactsChangedRunnable, CONTACTS_OBSERVER_DEBOUNCE_MS)
+                CrashGuard.runGuarded(TAG, "contactsObserver.onChange") {
+                    syncHandler.removeCallbacks(contactsChangedRunnable)
+                    syncHandler.postDelayed(contactsChangedRunnable, CONTACTS_OBSERVER_DEBOUNCE_MS)
+                }
             }
         }
     }
@@ -687,24 +695,31 @@ class BridgeService : Service() {
     private val callsObserver by lazy {
         object : ContentObserver(syncHandler) {
             override fun onChange(selfChange: Boolean) {
-                syncHandler.removeCallbacks(callsChangedRunnable)
-                syncHandler.postDelayed(callsChangedRunnable, CALLS_OBSERVER_DEBOUNCE_MS)
+                CrashGuard.runGuarded(TAG, "callsObserver.onChange") {
+                    syncHandler.removeCallbacks(callsChangedRunnable)
+                    syncHandler.postDelayed(callsChangedRunnable, CALLS_OBSERVER_DEBOUNCE_MS)
+                }
             }
         }
     }
 
     private val btStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
-            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
-                BluetoothAdapter.STATE_OFF, BluetoothAdapter.STATE_TURNING_OFF -> {
-                    gattServer.stop()
-                    notifyStatusChanged()
-                }
-                BluetoothAdapter.STATE_ON -> {
-                    gattServer.start()
-                    gattServer.refreshAdvertising()
-                    notifyStatusChanged()
+            CrashGuard.runGuarded(TAG, "btStateReceiver.onReceive") {
+                if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return@runGuarded
+                val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                when (state) {
+                    BluetoothAdapter.STATE_OFF, BluetoothAdapter.STATE_TURNING_OFF -> {
+                        BridgeLogStore.i(TAG, "Bluetooth state turning off ($state); stopping GATT server")
+                        gattServer.stop()
+                        notifyStatusChanged()
+                    }
+                    BluetoothAdapter.STATE_ON -> {
+                        BridgeLogStore.i(TAG, "Bluetooth state ON; starting GATT server and refreshing advertising")
+                        gattServer.start()
+                        gattServer.refreshAdvertising()
+                        notifyStatusChanged()
+                    }
                 }
             }
         }
@@ -712,23 +727,25 @@ class BridgeService : Service() {
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != Intent.ACTION_BATTERY_CHANGED) return
-            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
-            val pct = if (level >= 0) (level * 100) / scale else -1
-            val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
-            val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-            val charging = plugged != 0 ||
-                status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                status == BatteryManager.BATTERY_STATUS_FULL
+            CrashGuard.runGuarded(TAG, "batteryReceiver.onReceive") {
+                if (intent?.action != Intent.ACTION_BATTERY_CHANGED) return@runGuarded
+                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+                val pct = if (level >= 0) (level * 100) / scale else -1
+                val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+                val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                val charging = plugged != 0 ||
+                    status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL
 
-            val changed = (lastBatteryLevel < 0) ||
-                (charging != lastBatteryCharging) ||
-                (pct >= 0 && kotlin.math.abs(pct - lastBatteryLevel) >= 5)
-            lastBatteryLevel = pct
-            lastBatteryCharging = charging
-            if (changed && gattServer.engine.sessionVerified) {
-                sendControl(buildDevicePayloadInternal())
+                val changed = (lastBatteryLevel < 0) ||
+                    (charging != lastBatteryCharging) ||
+                    (pct >= 0 && kotlin.math.abs(pct - lastBatteryLevel) >= 5)
+                lastBatteryLevel = pct
+                lastBatteryCharging = charging
+                if (changed && gattServer.engine.sessionVerified) {
+                    sendControl(buildDevicePayloadInternal())
+                }
             }
         }
     }
@@ -736,8 +753,11 @@ class BridgeService : Service() {
     private val subscriptionsChangedListener by lazy {
         object : SubscriptionManager.OnSubscriptionsChangedListener() {
             override fun onSubscriptionsChanged() {
-                if (gattServer.engine.sessionVerified) {
-                    sendControl(buildDevicePayloadInternal())
+                CrashGuard.runGuarded(TAG, "subscriptionsChangedListener.onSubscriptionsChanged") {
+                    if (gattServer.engine.sessionVerified) {
+                        BridgeLogStore.d(TAG, "Subscriptions changed; sending updated device payload")
+                        sendControl(buildDevicePayloadInternal())
+                    }
                 }
             }
         }
@@ -747,105 +767,140 @@ class BridgeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        BridgeLogStore.init(this)
+        BridgeLogStore.i(TAG, "BridgeService onCreate")
         ensureBridgeNotificationChannel()
         val hasBlePerms = hasRequiredBlePermissions(this)
         val initialNotif = buildForegroundNotification(
             if (hasBlePerms) getString(R.string.bridge_status_idle) else "Permissions required",
         )
         try {
-            val fgType = if (!hasBlePerms && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
-            } else {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-            }
+            val fgType = resolveForegroundServiceType(hasBlePerms, Build.VERSION.SDK_INT)
             startForeground(
                 NOTIFICATION_ID,
                 initialNotif,
                 fgType,
             )
-        } catch (_: SecurityException) {
+        } catch (t: Throwable) {
+            BridgeLogStore.w(TAG, "BridgeService startForeground failed (hasBlePerms=$hasBlePerms)", t)
             stoppedEarly = true
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            CrashGuard.runGuarded(TAG, "onCreate.stopForegroundOnError") {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            }
             stopSelf()
             return
         }
 
         if (!hasBlePerms) {
+            BridgeLogStore.w(TAG, "Required BLE permissions missing; stopping BridgeService early")
             stoppedEarly = true
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            CrashGuard.runGuarded(TAG, "onCreate.stopForegroundMissingPerms") {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            }
             stopSelf()
             return
         }
 
-        instance = this
-        syncThread = HandlerThread("blebridge-sync").apply { start() }
-        syncHandler = Handler(syncThread.looper)
+        val initialized = CrashGuard.runGuarded(TAG, "onCreate.initialize", fallback = false) {
+            instance = this
+            syncThread = HandlerThread("blebridge-sync").apply { start() }
+            syncHandler = Handler(syncThread.looper)
 
-        linkKeyManager = LinkKeyManager(this)
-        prefsStore = SharedPrefsBridgeStore(getSharedPreferences(PREFS_BRIDGE, Context.MODE_PRIVATE))
+            linkKeyManager = LinkKeyManager(this)
+            prefsStore = SharedPrefsBridgeStore(getSharedPreferences(PREFS_BRIDGE, Context.MODE_PRIVATE))
 
-        initSyncEngines()
-        initGattAndRouter()
-        initSmsBridge()
-        initCallAndAudioBridges()
-        registerSystemListeners()
+            initSyncEngines()
+            initGattAndRouter()
+            initSmsBridge()
+            initCallAndAudioBridges()
+            registerSystemListeners()
 
-        gattServer.start()
-        notifyStatusChanged()
+            gattServer.start()
+            notifyStatusChanged()
+            true
+        }
+        if (!initialized) {
+            stoppedEarly = true
+            if (instance === this) {
+                instance = null
+            }
+            CrashGuard.runGuarded(TAG, "onCreate.stopSelfOnInitFailure") {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (stoppedEarly) {
+            BridgeLogStore.d(TAG, "onStartCommand ignored after early stop (action=${intent?.action ?: "null"})")
             return START_NOT_STICKY
         }
-        when (intent?.action) {
-            ACTION_STOP -> {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            ACTION_REFRESH_ADV -> {
-                gattServer.refreshAdvertising()
-                notifyStatusChanged()
+        return CrashGuard.runGuarded(TAG, "onStartCommand", fallback = START_STICKY) {
+            when (intent?.action) {
+                ACTION_STOP -> {
+                    BridgeLogStore.i(TAG, "BridgeService stopping via ACTION_STOP")
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    START_NOT_STICKY
+                }
+                ACTION_REFRESH_ADV -> {
+                    BridgeLogStore.d(TAG, "BridgeService refreshing advertising")
+                    gattServer.refreshAdvertising()
+                    notifyStatusChanged()
+                    START_STICKY
+                }
+                else -> START_STICKY
             }
         }
-        return START_STICKY
     }
 
     override fun onDestroy() {
-        if (stoppedEarly) {
+        try {
+            if (stoppedEarly) {
+                BridgeLogStore.d(TAG, "BridgeService onDestroy after early stop")
+                return
+            }
+            CrashGuard.runGuarded(TAG, "onDestroy") {
+                BridgeLogStore.i(TAG, "BridgeService onDestroy")
+                instance = null
+                setCallActive(false)
+                unregisterSystemListeners()
+
+                if (::smsBridgeManager.isInitialized) {
+                    CrashGuard.runGuarded(TAG, "onDestroy.smsBridgeManager") { smsBridgeManager.unregister() }
+                }
+                if (::gattServer.isInitialized) {
+                    CrashGuard.runGuarded(TAG, "onDestroy.gattServer") { gattServer.stop() }
+                }
+                CrashGuard.runGuarded(TAG, "onDestroy.callDelegate") { callDelegate?.onServiceDestroy() }
+                CrashGuard.runGuarded(TAG, "onDestroy.audioDelegate") { audioDelegate?.close() }
+                shellAttachListener?.let { listener ->
+                    CrashGuard.runGuarded(TAG, "onDestroy.removeAttachListener") {
+                        ShellBinderProvider.removeAttachListener(listener)
+                    }
+                }
+                shellAttachListener = null
+
+                if (::syncHandler.isInitialized) {
+                    syncHandler.removeCallbacksAndMessages(null)
+                }
+                if (::syncThread.isInitialized) {
+                    syncThread.quitSafely()
+                }
+                mainHandler.removeCallbacksAndMessages(null)
+                unpairCleanupRunnable = null
+                getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+                val finalStatus = computeCurrentStatus()
+                for (listener in statusListeners) {
+                    CrashGuard.runGuarded(TAG, "onDestroy.statusListener") {
+                        listener(finalStatus)
+                    }
+                }
+            }
+        } finally {
             super.onDestroy()
-            return
         }
-        instance = null
-        setCallActive(false)
-        unregisterSystemListeners()
-
-        if (::smsBridgeManager.isInitialized) {
-            smsBridgeManager.unregister()
-        }
-        if (::gattServer.isInitialized) {
-            gattServer.stop()
-        }
-        callDelegate?.onServiceDestroy()
-        audioDelegate?.close()
-        shellAttachListener?.let { ShellBinderProvider.removeAttachListener(it) }
-        shellAttachListener = null
-
-        if (::syncHandler.isInitialized) {
-            syncHandler.removeCallbacksAndMessages(null)
-        }
-        if (::syncThread.isInitialized) {
-            syncThread.quitSafely()
-        }
-        mainHandler.removeCallbacksAndMessages(null)
-        unpairCleanupRunnable = null
-        getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
-        val finalStatus = computeCurrentStatus()
-        for (listener in statusListeners) {
-            listener(finalStatus)
-        }
-        super.onDestroy()
     }
 
     fun sendControl(msg: JSONObject): Boolean {
@@ -1238,19 +1293,35 @@ class BridgeService : Service() {
 
         val syncPort = object : SyncCommandPort {
             override fun handleSmsLogReq(msg: JSONObject) {
-                syncHandler.post { smsLogSyncEngine.handleRequest(msg, ::sendControl, ::sendBulk) }
+                syncHandler.post {
+                    CrashGuard.runGuarded(TAG, "sync.smsLogReq") {
+                        smsLogSyncEngine.handleRequest(msg, ::sendControl, ::sendBulk)
+                    }
+                }
             }
 
             override fun handleContactsReq(msg: JSONObject) {
-                syncHandler.post { contactsSyncEngine.handleContactsRequest(msg, ::sendControl, ::sendBulk) }
+                syncHandler.post {
+                    CrashGuard.runGuarded(TAG, "sync.contactsReq") {
+                        contactsSyncEngine.handleContactsRequest(msg, ::sendControl, ::sendBulk)
+                    }
+                }
             }
 
             override fun handleCallsReq(msg: JSONObject) {
-                syncHandler.post { callsSyncEngine.handleCallsRequest(msg, ::sendControl, ::sendBulk) }
+                syncHandler.post {
+                    CrashGuard.runGuarded(TAG, "sync.callsReq") {
+                        callsSyncEngine.handleCallsRequest(msg, ::sendControl, ::sendBulk)
+                    }
+                }
             }
 
             override fun handleAddContact(msg: JSONObject) {
-                syncHandler.post { contactsSyncEngine.handleAddContact(msg, ::sendControl) }
+                syncHandler.post {
+                    CrashGuard.runGuarded(TAG, "sync.addContact") {
+                        contactsSyncEngine.handleAddContact(msg, ::sendControl)
+                    }
+                }
             }
         }
 
@@ -1379,76 +1450,72 @@ class BridgeService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun registerSystemListeners() {
-        ContextCompat.registerReceiver(
-            this,
-            btStateReceiver,
-            IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
-        btStateReceiverRegistered.set(true)
+        CrashGuard.runGuarded(TAG, "registerSystemListeners.btStateReceiver") {
+            ContextCompat.registerReceiver(
+                this,
+                btStateReceiver,
+                IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            btStateReceiverRegistered.set(true)
+        }
 
-        ContextCompat.registerReceiver(
-            this,
-            batteryReceiver,
-            IntentFilter(Intent.ACTION_BATTERY_CHANGED),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
-        batteryReceiverRegistered.set(true)
+        CrashGuard.runGuarded(TAG, "registerSystemListeners.batteryReceiver") {
+            ContextCompat.registerReceiver(
+                this,
+                batteryReceiver,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            batteryReceiverRegistered.set(true)
+        }
 
-        try {
+        CrashGuard.runGuarded(TAG, "registerSystemListeners.subscriptions") {
             val subMgr = getSystemService(SubscriptionManager::class.java)
             subMgr?.addOnSubscriptionsChangedListener(mainExecutor, subscriptionsChangedListener)
             subListenerRegistered.set(true)
-        } catch (_: Throwable) {
         }
 
         if (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
-            try {
+            CrashGuard.runGuarded(TAG, "registerSystemListeners.contactsObserver") {
                 contentResolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, contactsObserver)
                 contentResolver.registerContentObserver(ContactsContract.Profile.CONTENT_URI, true, contactsObserver)
                 contactsObserverRegistered.set(true)
-            } catch (_: Throwable) {
             }
         }
         if (checkSelfPermission(Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED) {
-            try {
+            CrashGuard.runGuarded(TAG, "registerSystemListeners.callsObserver") {
                 contentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, callsObserver)
                 callsObserverRegistered.set(true)
-            } catch (_: Throwable) {
             }
         }
     }
 
     private fun unregisterSystemListeners() {
         if (btStateReceiverRegistered.compareAndSet(true, false)) {
-            try {
+            CrashGuard.runGuarded(TAG, "unregisterSystemListeners.btStateReceiver") {
                 unregisterReceiver(btStateReceiver)
-            } catch (_: IllegalArgumentException) {
             }
         }
         if (batteryReceiverRegistered.compareAndSet(true, false)) {
-            try {
+            CrashGuard.runGuarded(TAG, "unregisterSystemListeners.batteryReceiver") {
                 unregisterReceiver(batteryReceiver)
-            } catch (_: IllegalArgumentException) {
             }
         }
         if (subListenerRegistered.compareAndSet(true, false)) {
-            try {
+            CrashGuard.runGuarded(TAG, "unregisterSystemListeners.subscriptions") {
                 getSystemService(SubscriptionManager::class.java)
                     ?.removeOnSubscriptionsChangedListener(subscriptionsChangedListener)
-            } catch (_: Throwable) {
             }
         }
         if (contactsObserverRegistered.compareAndSet(true, false)) {
-            try {
+            CrashGuard.runGuarded(TAG, "unregisterSystemListeners.contactsObserver") {
                 contentResolver.unregisterContentObserver(contactsObserver)
-            } catch (_: Throwable) {
             }
         }
         if (callsObserverRegistered.compareAndSet(true, false)) {
-            try {
+            CrashGuard.runGuarded(TAG, "unregisterSystemListeners.callsObserver") {
                 contentResolver.unregisterContentObserver(callsObserver)
-            } catch (_: Throwable) {
             }
         }
     }
@@ -1697,11 +1764,14 @@ class BridgeService : Service() {
         }
         try {
             notifMgr?.notify(NOTIFICATION_ID, buildForegroundNotification(statusText))
-        } catch (_: SecurityException) {
+        } catch (t: SecurityException) {
+            BridgeLogStore.w(TAG, "Notification update rejected (POST_NOTIFICATIONS missing)", t)
         }
         mainHandler.post {
             for (listener in statusListeners) {
-                listener(status)
+                CrashGuard.runGuarded(TAG, "notifyStatusChanged.listener") {
+                    listener(status)
+                }
             }
         }
     }
@@ -1721,6 +1791,7 @@ class BridgeService : Service() {
     }
 
     companion object {
+        private const val TAG = "BridgeService"
         const val ACTION_STOP = "com.blebridge.android.ACTION_STOP"
         const val ACTION_REFRESH_ADV = "com.blebridge.android.ACTION_REFRESH_ADV"
         const val NOTIFICATION_CHANNEL_ID = "bridge"
@@ -1730,6 +1801,14 @@ class BridgeService : Service() {
         const val CALLS_OBSERVER_DEBOUNCE_MS = 6_000L
         const val UNPAIR_SENT_DISCONNECT_DELAY_MS = 300L
         const val UNPAIR_FALLBACK_TIMEOUT_MS = 1_200L
+
+        internal fun resolveForegroundServiceType(hasBlePerms: Boolean, sdkInt: Int): Int {
+            return if (!hasBlePerms && sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            }
+        }
 
         @Volatile
         var instance: BridgeService? = null
