@@ -10,10 +10,10 @@
     <string name="btn_permissions">Grant Bridge Permissions</string>
     <string name="btn_show_qr">Show Pair QR (300s)</string>
     <string name="btn_unpair">Unpair iPhone</string>
-    <string name="btn_pair_adb">Pair ADB Wireless</string>
+    <string name="btn_pair_adb">Pair with Code</string>
     <string name="btn_test_call_check">Check Call &amp; Audio Readiness</string>
-    <string name="adb_wizard_title">ADB Wireless Call Audio Setup</string>
-    <string name="adb_pin_hint">Enter 6-digit Wireless Debugging PIN</string>
+    <string name="adb_wizard_title">ADB Wireless Call Audio</string>
+    <string name="adb_pin_hint">6-digit Wireless Debugging pairing code</string>
     <string name="adb_pin_invalid">Enter a valid 6-digit pairing PIN</string>
     <string name="adb_pairing_in_progress">Pairing ADB Wireless locally…</string>
     <string name="adb_status_connected">ADB Shell Audio: Connected (UID 2000)</string>
@@ -27,4 +27,49 @@
     <string name="status_stopped">Service stopped</string>
     <string name="perms_all_granted">All bridge permissions are granted</string>
     <string name="test_call_blocked_active">Cannot run test check while a call is active</string>
+
+    <!-- Dashboard Card Titles & Subtitles -->
+    <string name="header_subtitle">Encrypted local Bluetooth bridge for iPhone calls, SMS, and audio</string>
+    <string name="header_status_loading">Checking link status…</string>
+    <string name="card_service_title">Bridge Service &amp; Link Status</string>
+    <string name="card_qr_title">iPhone QR Pairing</string>
+    <string name="card_qr_subtitle">Generate a 300-second ephemeral P-256 QR token for your iPhone companion.</string>
+    <string name="qr_window_idle">Tap Show Pair QR to generate a 300s pairing code.</string>
+    <string name="qr_requires_ble_perms">Grant Bluetooth permissions before showing the pairing QR.</string>
+    <string name="qr_starting_service">Starting Bridge Service to generate pairing QR…</string>
+    <string name="qr_service_start_failed">Bridge Service could not start; check Bluetooth permissions.</string>
+
+    <!-- ADB Notification Pairing & Developer Options -->
+    <string name="card_adb_subtitle">Enable Wireless Debugging in Developer Options, then enter the 6-digit code via notification or below.</string>
+    <string name="btn_pair_notification">Pair via Notification</string>
+    <string name="btn_open_dev_options">Open Developer Options</string>
+    <string name="btn_reconnect_shell">Reconnect Shell</string>
+    <string name="adb_notif_posted">Pairing notification posted — open Wireless Debugging and reply in the notification.</string>
+    <string name="adb_notif_permission_rationale">Allow notifications so you can enter the 6-digit Wireless Debugging code from Developer Options.</string>
+    <string name="adb_notif_permission_denied">Notification permission denied; enter the 6-digit code manually below.</string>
+    <string name="adb_dev_options_fallback">Developer Options unavailable directly; opened system Settings.</string>
+    <string name="adb_dev_options_unavailable">Unable to open system Settings on this device.</string>
+    <string name="adb_pairing_busy">ADB operation in progress…</string>
+    <string name="adb_code_submitted">Submitting 6-digit pairing code locally…</string>
+    <string name="adb_shell_reconnect_requested">Requesting local ADB shell reconnect…</string>
+
+    <!-- R4 Diagnostics & In-App Log Viewer -->
+    <string name="card_logs_title">Diagnostics &amp; Logs</string>
+    <string name="card_logs_subtitle">Live redacted runtime &amp; crash logs stored locally on device.</string>
+    <string name="log_filter_all">All</string>
+    <string name="log_filter_info">Info</string>
+    <string name="log_filter_warn">Warn</string>
+    <string name="log_filter_error">Error</string>
+    <string name="log_filter_crash">Crash</string>
+    <string name="btn_log_copy">Copy</string>
+    <string name="btn_log_export">Export</string>
+    <string name="btn_log_clear">Clear</string>
+    <string name="log_empty_state">No log entries match the selected filter.</string>
+    <string name="log_copied">Filtered logs copied to clipboard</string>
+    <string name="log_nothing_to_copy">No logs available to copy</string>
+    <string name="log_nothing_to_export">No logs available to export</string>
+    <string name="log_export_chooser_title">Export BLE Bridge Logs</string>
+    <string name="log_cleared">Local logs cleared</string>
+    <string name="log_count_fmt">%d entries</string>
+    <string name="log_tap_to_expand">Tap row to toggle full stack trace</string>
 </resources>

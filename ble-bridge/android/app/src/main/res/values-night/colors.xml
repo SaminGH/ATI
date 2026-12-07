@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Core Purple Material 3 Palette (Dark) -->
+    <color name="purple_primary">#A78BFA</color>
+    <color name="purple_primary_bright">#8B5CF6</color>
+    <color name="purple_on_primary">#1E0A3C</color>
+    <color name="purple_primary_container">#2E1065</color>
+    <color name="purple_on_primary_container">#EDE9FE</color>
+
+    <color name="purple_secondary">#C084FC</color>
+    <color name="purple_on_secondary">#2E084B</color>
+    <color name="purple_secondary_container">#3B0764</color>
+    <color name="purple_on_secondary_container">#F3E8FF</color>
+
+    <color name="purple_surface">#14101E</color>
+    <color name="purple_surface_variant">#1D172B</color>
+    <color name="purple_surface_card">#1F1830</color>
+    <color name="purple_on_surface">#F5F3FF</color>
+    <color name="purple_on_surface_muted">#C4B5FD</color>
+    <color name="purple_outline">#3B2E58</color>
+
+    <color name="purple_banner_badge_bg">#2E1065</color>
+    <color name="purple_banner_badge_fg">#EDE9FE</color>
+    <color name="purple_banner_subtitle">#DDD6FE</color>
+    <color name="qr_quiet_zone_bg">#FFFFFF</color>
+
+    <!-- Semantic Status & Log Severity Colors (Dark) -->
+    <color name="status_connected_bg">#14532D</color>
+    <color name="status_connected_fg">#BBF7D0</color>
+    <color name="status_warning_bg">#78350F</color>
+    <color name="status_warning_fg">#FDE68A</color>
+    <color name="status_error_bg">#7F1D1D</color>
+    <color name="status_error_fg">#FECACA</color>
+    <color name="status_info_bg">#2E1065</color>
+    <color name="status_info_fg">#DDD6FE</color>
+
+    <color name="log_debug_bg">#1E293B</color>
+    <color name="log_debug_fg">#CBD5E1</color>
+    <color name="log_info_bg">#2E1065</color>
+    <color name="log_info_fg">#DDD6FE</color>
+    <color name="log_warn_bg">#78350F</color>
+    <color name="log_warn_fg">#FDE68A</color>
+    <color name="log_error_bg">#7F1D1D</color>
+    <color name="log_error_fg">#FCA5A5</color>
+    <color name="log_crash_bg">#991B1B</color>
+    <color name="log_crash_fg">#FFFFFF</color>
+</resources>
