@@ -469,7 +469,7 @@ All messages below (except Pairing/Handshake/`frag`/`restart`) travel encrypted 
     `{"t":"calls","v":"<16hex>","pg":<i>,"pgs":<n>,"list":[{"id":"<str>","num":"<str>","type":<int>,"ts":<ms>,"dur":<sec>,"name":"<str>?"}]}`
   - Error: `{"t":"calls_err","err":"no call-log permission on the bridge"}`
 - **`smslog_req` (iOS -> And, Ch 1):** `{"t":"smslog_req","v":"<maxId>:<count>(:<tier>)?"}`
-  - Unchanged: `{"t":"smslog_same","v":"<v>"}` (Ch 2)
+  - Unchanged: `{"t":"smslog_same","v":"<v>"}`
   - Changed (Ch 5 `"t":"xb"`, max 30 items or 12,000 body chars/page, Deflate `"z":1` eligible):
     `{"t":"smslog","v":"<v>","pg":<i>,"pgs":<n>,"mode":"add"|"all","list":[{"id":"<str>","num":"<str>","body":"<str>","ts":<ms>,"sent":<ms>,"out":<bool>}]}`
   - Error: `{"t":"smslog_err","err":"no SMS permission on the bridge"}`
@@ -490,4 +490,4 @@ The following categories of functionality are **strictly excluded** from `ble-br
 4. **Support Tickets & Diagnostics Uploads:** No remote ticket submission, no diagnostic audio uploaders, and no external logging endpoints.
 5. **Wi-Fi Hotspot / Tethering / Proxy / Profile HTTP Server:** No local Wi-Fi SoftAP/tethering orchestration, no embedded `.mobileconfig` HTTP servers, and no local proxy or VPN relays.
 6. **Wi-Fi Direct File Transfer & Media Gallery Sync:** No Wi-Fi Direct peer file-transfer channels, no photo or media gallery transfer requests, and no external file-sharing activities or media-storage permissions.
-7. **Root Manager Queries & Public Internet Access:** No root-manager package `<queries>` in `AndroidManifest.xml`, no internet access permission, and no external network calls.
+7. **Root Manager Queries & Public Internet Access:** No root-manager package `<queries>` in `AndroidManifest.xml`, `INTERNET` permission declared strictly for on-device `127.0.0.1` loopback ADB Wireless sockets, and no external/remote network calls.

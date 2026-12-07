@@ -208,7 +208,10 @@ class TestTier3PairwiseIntegration(unittest.TestCase):
         manifest = wa.require_file("android/app/src/main/AndroidManifest.xml", "F02")
         adb = wa.require_file("android/app/src/main/java/com/blebridge/android/shell/AdbWirelessManager.kt", "F09")
         ui = wa.require_file("android/app/src/main/java/com/blebridge/android/ui/MainActivity.kt", "F10")
-        wa.assert_absent_patterns(manifest, [r"android\.permission\.INTERNET"], "F02")
+        wa.assert_absent_patterns(manifest, list(wa.PROHIBITED_PERMISSIONS), "F02")
+        wa.require_all_patterns(manifest, [r"android\.permission\.INTERNET", r"127\.0\.0\.1|loopback"], "F02")
+        wa.assert_clean_code_file(adb, "F09")
+        wa.assert_clean_code_file(ui, "F10")
         wa.require_all_patterns(adb, [r"_adb-tls-pairing\._tcp", r"_adb-tls-connect\._tcp"], "F09")
         wa.require_all_patterns(ui, [r"AdbWireless|pairing", r"BridgeService"], "F10", flags=re.IGNORECASE)
 
