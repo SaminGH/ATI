@@ -1,5 +1,6 @@
 package com.blebridge.android.call
 
+import android.telecom.Call
 import android.telephony.TelephonyManager
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -157,5 +158,72 @@ class CallStateMonitorTest {
         monitor.onSystemCallStateChanged(TelephonyManager.CALL_STATE_IDLE, null)
         assertEquals("end", sent.single().getString("t"))
         assertEquals("ring-uuid-1", sent.single().getString("id"))
+    }
+
+    @Test
+    fun incomingNumberForwardingPopulatesRingMetadataInBothCallbackOrderingsAndIgnoresOutgoing() {
+        val platform = FakeCallPlatform().apply {
+            contacts["+15557778888"] = "Bob"
+        }
+        val sent = mutableListOf<JSONObject>()
+        var nextId = 0
+        val monitor = CallStateMonitor(
+            platform = platform,
+            sendControl = { msg -> sent.add(msg); true },
+            onCallActiveChanged = { _, _ -> },
+            idGenerator = { "ring-fwd-${++nextId}" },
+        )
+
+        // Ordering A: BridgeInCallService observes incoming number BEFORE TelephonyCallback fires RINGING with ""
+        monitor.onIncomingNumberObserved("  ") // ignored
+        monitor.onIncomingNumberObserved(" +15557778888 ")
+        monitor.onSystemCallStateChanged(TelephonyManager.CALL_STATE_RINGING, "")
+        assertEquals(1, sent.size)
+        assertEquals("ring", sent[0].getString("t"))
+        assertEquals("+15557778888", sent[0].getString("num"))
+        assertEquals("Bob", sent[0].getString("name"))
+        assertEquals("+15557778888", monitor.getRingingEvent()?.getString("num"))
+
+        // IDLE clears cached caller metadata so subsequent call doesn't inherit Bob's number
+        monitor.onSystemCallStateChanged(TelephonyManager.CALL_STATE_IDLE, null)
+        sent.clear()
+
+        // Ordering B: TelephonyCallback fires RINGING with "" FIRST, then BridgeInCallService forwards number
+        monitor.onSystemCallStateChanged(TelephonyManager.CALL_STATE_RINGING, "")
+        assertEquals(1, sent.size)
+        assertFalse(sent[0].has("num"))
+
+        monitor.onIncomingNumberObserved("+15557778888")
+        assertEquals(2, sent.size)
+        assertEquals("ring", sent[1].getString("t"))
+        assertEquals(sent[0].getString("id"), sent[1].getString("id"))
+        assertEquals("+15557778888", sent[1].getString("num"))
+        assertEquals("Bob", sent[1].getString("name"))
+        assertEquals("+15557778888", monitor.getRingingEvent()?.getString("num"))
+        assertEquals("Bob", monitor.getRingingEvent()?.getString("name"))
+
+        // BridgeInCallService helper extracts only incoming/ringing numbers
+        assertEquals(
+            "+15557778888",
+            BridgeInCallService.extractIncomingNumber(
+                callState = Call.STATE_RINGING,
+                callDirection = Call.Details.DIRECTION_INCOMING,
+                handleSchemeSpecificPart = " +15557778888 ",
+            ),
+        )
+        assertNull(
+            BridgeInCallService.extractIncomingNumber(
+                callState = Call.STATE_DIALING,
+                callDirection = Call.Details.DIRECTION_OUTGOING,
+                handleSchemeSpecificPart = "+15557778888",
+            ),
+        )
+        assertNull(
+            BridgeInCallService.extractIncomingNumber(
+                callState = Call.STATE_RINGING,
+                callDirection = Call.Details.DIRECTION_INCOMING,
+                handleSchemeSpecificPart = "   ",
+            ),
+        )
     }
 }
