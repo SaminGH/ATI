@@ -163,7 +163,7 @@ object AdbPairingNotificationHelper {
             false
         }
         return canPostNotification(
-            sdkInt = Build.VERSION_CODES.SDK_INT,
+            sdkInt = Build.VERSION.SDK_INT,
             hasPostNotificationsPermission = hasRuntimePerm,
             notificationsEnabled = enabled,
         )
