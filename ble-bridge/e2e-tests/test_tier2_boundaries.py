@@ -87,9 +87,18 @@ class TestTier2F01SpecBoundaries(unittest.TestCase):
 @feature("F02", "Android SDK, Build-Tools, Gradle Wrapper & Project Skeleton")
 class TestTier2F02AndroidBoundaries(unittest.TestCase):
     @case_id("T2-F02-01")
-    def test_T2_F02_01_internet_permission_absent_in_source_and_apk(self) -> None:
+    def test_T2_F02_01_loopback_only_internet_and_zero_remote_clients_in_apk(self) -> None:
         manifest = wa.require_file("android/app/src/main/AndroidManifest.xml", "F02")
-        wa.assert_absent_patterns(manifest, [r"android\.permission\.INTERNET"], "F02")
+        wa.require_all_patterns(
+            manifest,
+            [r"android\.permission\.INTERNET", r"127\.0\.0\.1|loopback"],
+            "F02",
+        )
+        adb = wa.require_file("android/app/src/main/java/com/blebridge/android/shell/AdbWirelessManager.kt", "F09")
+        wa.require_all_patterns(adb, [r"isAcceptableResolvedService", r"127\.0\.0\.1"], "F09")
+        src_dir = wa.require_dir("android/app/src/main", "F02")
+        for p in list(src_dir.rglob("*.kt")) + list(src_dir.rglob("*.java")):
+            wa.assert_clean_code_file(p, "F02")
         apk = wa.run_gradle_assemble_debug("F02")
         wa.inspect_apk(apk, "F02")
 
